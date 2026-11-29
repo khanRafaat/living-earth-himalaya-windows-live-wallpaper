@@ -719,7 +719,12 @@
       this._treeT = null; // when the tree was last drawn into its target
       this.flags = true; // the line of prayer flags from the tree to a stake (the switch)
       this.flagVAO = gl.createVertexArray();
-      this.flagBuf = gl.createBuffer();
+      this.flagBuf = gl.createBuffer(); // where each point is now and which way it faces (flags.js FlagSim.write)
+      this.flagStatic = gl.createBuffer(); // what never changes: kind, variation, place on the flag, colour
+      this.flagIdx = gl.createBuffer();
+      this.flagSim = null;
+      this.flagNow = null;
+      this._drawHz = 15; // how often the tree (and the flags with it) is drawn a second, measured
       this.barkVAO = gl.createVertexArray();
       this.leafVAO = gl.createVertexArray();
       this.driftVAO = gl.createVertexArray();
@@ -789,15 +794,25 @@
         this._leafPointers(0);
         // the prayer flags: to the viewer's left of the tree, where the rock runs on, and a little this way
         const az = Math.atan2(site[0], site[2]);
-        this.flagLine = buildFlags(T, [-Math.cos(az), 0, Math.sin(az)], [-away[0], 0, -away[2]]);
+        // (flags.js: the line as put up, and the flags worked out moving in the wind)
+        const F = (this.flagLine = LE.buildFlags(T, [-Math.cos(az), 0, Math.sin(az)], [-away[0], 0, -away[2]]));
+        this.flagSim = new LE.FlagSim(F);
+        this.flagNow = this.flagSim.write(new Float32Array(F.verts * 6));
         gl.bindVertexArray(this.flagVAO);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.flagBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, this.flagLine.data, gl.STATIC_DRAW);
-        [3, 4, 3, 3].reduce((off, n, i) => {
-          gl.enableVertexAttribArray(i);
-          gl.vertexAttribPointer(i, n, gl.FLOAT, false, FLAG_FLOATS * 4, off * 4);
-          return off + n;
-        }, 0);
+        gl.bufferData(gl.ARRAY_BUFFER, this.flagNow, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.flagStatic);
+        gl.bufferData(gl.ARRAY_BUFFER, F.stat, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(2);
+        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 28, 0);
+        gl.enableVertexAttribArray(3);
+        gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 28, 16);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.flagIdx);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, F.index, gl.STATIC_DRAW);
         gl.bindVertexArray(this.r.vao);
       }
       // the screen rectangle the tree can reach, swaying included, and the flags with it
@@ -910,7 +925,33 @@
       const w = this._wind(state);
       this._windDir = w.dir;
       const T = this.tree;
-      this.treeWind.step(dt, w.str, w.kmh, this.gust, 2 * Math.hypot(T.crownR[0], T.crownR[2]));
+      const width = 2 * Math.hypot(T.crownR[0], T.crownR[2]);
+      const flags = this.flags && this.flagSim;
+      const tie0 = flags ? this._flagTie() : null;
+      this.treeWind.step(dt, w.str, w.kmh, this.gust, width);
+      if (!flags) return;
+      // The prayer flags, in the same wind: their cord's end is where the trunk has it now, and the gusts that bend the
+      // tree reach them as they cross it (TreeWind: at the speed of the gusts, reaching the upwind side of the crown first)
+      const TW = this.treeWind;
+      const field = this.gust;
+      const W = w.dir;
+      const vg = Math.max((w.kmh * 1.4) / 3.6, 2);
+      const cross = Math.min(width / vg, 3);
+      const cc = T.crownC;
+      this.flagSim.step(dt, {
+        speed: (w.kmh / 3.6) * (state.treeScale ?? 1),
+        dir: W,
+        gust: (tw, P) => TW.gustAt(tw - clamp(0.5 * cross + ((P[0] - cc[0]) * W[0] + (P[2] - cc[2]) * W[2]) / vg, -3, 6), field),
+        tw: TW.t,
+        tie0,
+        tie1: this._flagTie(),
+        hz: this._drawHz,
+      });
+    }
+
+    /** Where the trunk has the flags' cord tied now: on its bark, moved by the wind as the trunk is drawn (windOffset). */
+    _flagTie() {
+      return Foreground.windMoved(this.flagLine.from, [0, 0, 0, 0], this._windDir || [1, 0, 0], this.treeWind.lean, this.treeWind.limbs, this.tree.height);
     }
 
     /**
@@ -1309,12 +1350,12 @@
         p = R.prog.treeFlag;
         gl.useProgram(p.p);
         this._common(p, state, box);
-        // the line's two ends and its sag: the shader swings it between them
-        p.set('uRopeFrom', this.flagLine.from);
-        p.set('uRopeTo', this.flagLine.top);
-        p.set('uRopeSag', this.flagLine.sag);
+        // the flags where the wind has them now (flags.js): a few kB, only when the tree is drawn
+        this.flagSim.write(this.flagNow);
         gl.bindVertexArray(this.flagVAO);
-        gl.drawArrays(gl.TRIANGLES, 0, this.flagLine.verts);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.flagBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.flagNow);
+        gl.drawElements(gl.TRIANGLES, this.flagLine.index.length, gl.UNSIGNED_SHORT, 0);
       }
       gl.disable(gl.DEPTH_TEST);
       gl.bindVertexArray(R.vao);
@@ -1330,6 +1371,9 @@
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       gl.flush();
+      // how often it is drawn: the flags never flap faster than that can show (FlagSim)
+      const since = this._treeT === null ? 0 : state.time - this._treeT;
+      if (since > 0.01 && since < 1) this._drawHz += (1 / since - this._drawHz) * 0.1;
       this._treeT = state.time;
     }
 
@@ -1379,7 +1423,7 @@
       this._lightFence = null;
       [this.barkBuf, this.barkIdx, this.leafBuf, this.driftBuf, this._lightBuf].forEach((b) => gl.deleteBuffer(b));
       [this.barkVAO, this.leafVAO, this.driftVAO, this.flagVAO].forEach((v) => gl.deleteVertexArray(v));
-      gl.deleteBuffer(this.flagBuf);
+      [this.flagBuf, this.flagStatic, this.flagIdx].forEach((b) => gl.deleteBuffer(b));
     }
   }
 
@@ -1406,99 +1450,7 @@
     return [P[0] + d[0], P[1] + d[1], P[2] + d[2]];
   };
 
-  // ---------------------------------------------------------------- prayer flags
-  const FLAG_FLOATS = 13; // point3 info4 colour3 direction3 (shaders/tree.js treeFlagVertex)
-  const FLAG_W = 0.27; // m along the line
-  const FLAG_L = 0.36; // m down
-  // blue, white, red, green, yellow: sky, air, fire, water, earth, always in that order
-  const FLAG_COLOURS = [[0.03, 0.09, 0.42], [0.72, 0.72, 0.68], [0.52, 0.03, 0.03], [0.04, 0.28, 0.07], [0.68, 0.5, 0.04]];
-
-  /**
-   * A line of prayer flags from the tree's trunk to a stake on the rock, in the tree's frame (m). `left` and
-   * `toCam` are unit vectors on the ground: to the viewer's left at the tree, and towards the viewer. The stake
-   * starts below the ground, whatever its height there: the rock in front hides what is under it (the tree's shader
-   * leaves out what is behind nearer rock).
-   */
-  function buildFlags(T, left, toCam) {
-    const trunk = T.branches.find((b) => b.level === 0);
-    let tie = trunk.nodes[0];
-    for (const nd of trunk.nodes) if (Math.abs(nd.p[1] - 2.5) < Math.abs(tie.p[1] - 2.5)) tie = nd;
-    const stake = [left[0] * 3.6 + toCam[0] * 0.8, 0, left[2] * 3.6 + toCam[2] * 0.8];
-    const top = [stake[0], 1.9, stake[2]];
-    const out = norm([top[0] - tie.p[0], 0, top[2] - tie.p[2]]);
-    const from = [tie.p[0] + out[0] * tie.r, tie.p[1], tie.p[2] + out[2] * tie.r];
-    const span = sub(top, from);
-    const L = len(span);
-    // a real line of flags sags a tenth of its length or so; 0.2 m (5 %) looked straight from the viewpoint
-    const SAG = 0.4;
-    const at = (t) => [from[0] + span[0] * t, from[1] + span[1] * t - 4 * SAG * t * (1 - t), from[2] + span[2] * t];
-    const v = [];
-    const lo = [1e9, 1e9, 1e9];
-    const hi = [-1e9, -1e9, -1e9];
-    const put = (p, q, c, d) => {
-      v.push(p[0], p[1], p[2], q[0], q[1], q[2], q[3], c[0], c[1], c[2], d[0], d[1], d[2]);
-      for (let k = 0; k < 3; k++) {
-        lo[k] = Math.min(lo[k], p[k]);
-        hi[k] = Math.max(hi[k], p[k]);
-      }
-    };
-    const quad = (a, b, c, d) => [a, b, c, a, c, d];
-    const NONE = [0, 0, 0];
-    // the line: a thin ribbon on edge, seen from either side. Each point carries where it is along the line (aQ.z,
-    // 0 at the tree) and how far above or below its middle (aQ.y): the shader hangs it where the wind has it now
-    const side = norm(cross(out, [0, 1, 0]));
-    const SEG = 16;
-    for (let i = 0; i < SEG; i++) {
-      const ta = i / SEG;
-      const tb = (i + 1) / SEG;
-      const a = at(ta);
-      const b = at(tb);
-      const pts = [[a, ta, 0.006], [b, tb, 0.006], [b, tb, -0.006], [a, ta, 0.006], [b, tb, -0.006], [a, ta, -0.006]];
-      for (const [p, t, h] of pts) put([p[0], p[1] + h, p[2]], [1, h, t, 0], NONE, side);
-    }
-    // the stake: four sides, from under the ground to where the line is tied
-    const R = 0.028;
-    for (let k = 0; k < 4; k++) {
-      const a0 = (k / 4) * Math.PI * 2;
-      const a1 = ((k + 1) / 4) * Math.PI * 2;
-      const n = [Math.cos((a0 + a1) / 2), 0, Math.sin((a0 + a1) / 2)];
-      const c0 = [stake[0] + Math.cos(a0) * R, 0, stake[2] + Math.sin(a0) * R];
-      const c1 = [stake[0] + Math.cos(a1) * R, 0, stake[2] + Math.sin(a1) * R];
-      for (const p of quad([c0[0], -0.8, c0[2]], [c1[0], -0.8, c1[2]], [c1[0], top[1] + 0.06, c1[2]], [c0[0], top[1] + 0.06, c0[2]])) put(p, [0, 0, 0, 0], NONE, n);
-    }
-    // the flags, edge to edge with a finger's gap, clear of the trunk and of the stake
-    // five columns, so the top edge bends with the line instead of being a straight bar
-    const COLS = 5;
-    const ROWS = 6;
-    const pitch = FLAG_W + 0.03;
-    const count = Math.floor((L - 0.5) / pitch);
-    for (let f = 0; f < count; f++) {
-      const t = (0.3 + pitch * (f + 0.5)) / L;
-      const mid = at(t);
-      const dir = norm(sub(at(Math.min(t + 0.01, 1)), at(Math.max(t - 0.01, 0))));
-      const phase = f * 2.399;
-      const corner = (i, j) => [(i / COLS - 0.5) * FLAG_W, (j / ROWS) * FLAG_L, phase, 5];
-      for (let i = 0; i < COLS; i++) {
-        for (let j = 0; j < ROWS; j++) {
-          for (const q of quad(corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1))) put(mid, q, FLAG_COLOURS[f % 5], dir);
-        }
-      }
-    }
-    // room for the line swung out by the wind, sagging deeper as it bounces in a gust, and the cloth on it blown
-    // out level in any direction
-    const room = FLAG_L + 1.5 * SAG;
-    return {
-      data: new Float32Array(v),
-      verts: v.length / FLAG_FLOATS,
-      count,
-      lo: [lo[0] - room, lo[1] - room, lo[2] - room],
-      hi: [hi[0] + room, hi[1] + 0.05, hi[2] + room],
-      from,
-      top,
-      sag: SAG,
-    };
-  }
-  LE.buildFlags = buildFlags; // for tests
+  // (the prayer flags: flags.js)
 
   LE.growTree = growTree; // for tests
   LE.shellOfTree = shellOfTree;

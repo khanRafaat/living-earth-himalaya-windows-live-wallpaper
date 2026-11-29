@@ -745,7 +745,7 @@ test('wet ground shows no single-pixel glints where the surface turns within a p
 });
 
 // ---------------------------------------------------------------- the range across two screens, banner clouds
-const RENDER_FILES = ['config.js', 'engine/gl.js', 'engine/quality.js', 'engine/foreground.js', 'engine/renderer.js'];
+const RENDER_FILES = ['config.js', 'engine/gl.js', 'engine/quality.js', 'engine/flags.js', 'engine/foreground.js', 'engine/renderer.js'];
 const readSrc = (f) => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
 
 test('across two screens the great range turns so no peak stands on the bezel; a single screen keeps its picture', () => {
@@ -1123,7 +1123,7 @@ test('after a long sleep the scene jumps straight to the current weather', () =>
 
 // ---------------------------------------------------------------- the tree and the falling leaves
 function newForeground() {
-  const h = load(['engine/gl.js', 'engine/foreground.js']);
+  const h = load(['engine/gl.js', 'engine/flags.js', 'engine/foreground.js']);
   // a WebGL stand-in: every call is a no-op (nothing here draws)
   const gl = new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => ({})) });
   const hfov = (140 * Math.PI) / 180;
@@ -1294,204 +1294,415 @@ test('a wet road is dark and glossy: the sky shows in it by day, and the lamps o
   assert.ok(R.includes('...this._roadUniforms(p), // the wet road shines') && R.includes('...this._roadUniforms(p), // lamps show in a wet road') && R.includes("p.set('uWet', w.wet);"));
 });
 
-test('prayer flags hang on a line from the trunk to a stake, in the five colours in their order, and move with the wind', () => {
-  const { LE } = load(['engine/gl.js', 'engine/foreground.js']);
+// ---- the prayer flags (flags.js): the cord and the cloth worked out in the wind, not drawn to look like it --------
+// 2026-11-26 the user, of 2.9.1: "prayer flag animation moviement and rope animation movement looks not reasltic its
+// looks like geting frzze and slow wind too much movement and and its not look like moving with wind and its tie with
+// tree so based on tree movement rope should be affective for real physcis"; of the first try: "tree leaves are moving
+// but flags are not" "if no wind"
+const FLAG_FILES = ['engine/gl.js', 'engine/flags.js', 'engine/foreground.js'];
+function flagLine() {
+  const { LE } = load(FLAG_FILES);
   const T = LE.growTree(7936, [-0.8, 0, 0.6]);
   const F = LE.buildFlags(T, [-1, 0, 0], [0, 0, -1]);
+  const chord = [F.top[0] - F.from[0], F.top[1] - F.from[1], F.top[2] - F.from[2]];
+  const cl = Math.hypot(chord[0], chord[2]);
+  const C = [-chord[2] / cl, 0, chord[0] / cl]; // level, across the line
+  const A = [chord[0] / cl, 0, chord[2] / cl]; // level, along it
+  return { LE, T, F, chord, C, A };
+}
+/**
+ * The flags in the tree's own wind, as foreground.js _stepWind gives it them: kmh at the tree going dir, for secs at
+ * fps, the cord's end where the trunk has it (or tie(t)). air: 'tree' (the tree's gusts, reaching the flags as they
+ * cross the tree), 'lull' (always the deepest lull) or 'none' (no gusts). each(sim, t, g) after every frame, g the gust
+ * at the middle flag.
+ */
+function flagRun(L, { kmh, dir, secs, fps = 30, air = 'tree', sim, each, tie }) {
+  const { LE, T, F } = L;
+  sim = sim || new LE.FlagSim(F);
+  const tw = new LE.TreeWind();
+  const str = Math.min(Math.pow(kmh / 30, 0.8), 2.4);
+  const vg = Math.max((kmh * 1.4) / 3.6, 2);
+  const cross = Math.min(6 / vg, 3);
+  const delay = (P) => Math.max(-3, Math.min(6, 0.5 * cross + ((P[0] - T.crownC[0]) * dir[0] + (P[2] - T.crownC[2]) * dir[2]) / vg));
+  const gust = air === 'tree' ? (t, P) => tw.gustAt(t - delay(P), 0) : air === 'lull' ? () => -1 : null;
+  const tieAt = tie || (() => LE.Foreground.windMoved(F.from, [0, 0, 0, 0], dir, tw.lean, tw.limbs, T.height));
+  const m = F.flags[F.count >> 1].grid[2] * 3;
+  for (let i = 0; i < Math.round(secs * fps); i++) {
+    const tie0 = tieAt(i / fps);
+    tw.step(1 / fps, str, kmh, 0, 6);
+    const tie1 = tieAt((i + 1) / fps);
+    sim.step(i ? 1 / fps : 0, { speed: kmh / 3.6, dir, gust, tw: tw.t, tie0, tie1, hz: 15 });
+    if (each) each(sim, (i + 1) / fps, gust ? gust(tw.t, [sim.x[m], sim.x[m + 1], sim.x[m + 2]]) : 0, tie1);
+  }
+  return sim;
+}
+/** The middle of the cord from the straight line between its ends: sideways along s, and up. */
+function cordMiddle(L, sim, s) {
+  const { F, chord } = L;
+  const k = F.nRope >> 1;
+  const t = F.ropeT[k];
+  const o = [0, 1, 2].map((c) => sim.x[k * 3 + c] - (F.from[c] + chord[c] * t));
+  return { side: o[0] * s[0] + o[2] * s[2], up: o[1] };
+}
+/** The middle flag's hem from the middle of its top edge: along s (level), and how far it is lifted from hanging (°). */
+function hemOf(L, sim, s, f = L.F.count >> 1) {
+  const g = L.F.flags[f].grid;
+  const a = g[2] * 3;
+  const b = g[6 * 6 + 2] * 3;
+  const d = [0, 1, 2].map((c) => sim.x[b + c] - sim.x[a + c]);
+  return { side: d[0] * s[0] + d[2] * s[2], lift: (Math.atan2(Math.hypot(d[0], d[2]), -d[1]) * 180) / Math.PI };
+}
+const cordLength = (F, x) => {
+  let l = 0;
+  for (let k = 0; k + 1 < F.nRope; k++) l += Math.hypot(x[k * 3 + 3] - x[k * 3], x[k * 3 + 4] - x[k * 3 + 1], x[k * 3 + 5] - x[k * 3 + 2]);
+  return l;
+};
+const smoothed = (a, k) => a.map((_, i) => mean(a.slice(Math.max(0, i - k), i + k + 1)));
+/** How often a trace swings to and fro about its running mean (1 s), a second. */
+function swingsPerSecond(a, fps) {
+  const run = smoothed(a, fps / 2);
+  let n = 0;
+  for (let i = 1; i < a.length; i++) if (a[i - 1] - run[i - 1] < 0 !== a[i] - run[i] < 0) n++;
+  return n / 2 / (a.length / fps);
+}
+
+test('prayer flags hang on a line from the trunk to a stake, in the five colours in their order', () => {
+  const L = flagLine();
+  const { LE, T, F, chord } = L;
   assert.ok(F.count >= 8 && F.count <= 14, F.count + ' flags');
-  const V = 13;
-  const rows = [];
-  for (let i = 0; i < F.verts; i++) rows.push(Array.from(F.data.subarray(i * V, i * V + V)));
-  const cloth = rows.filter((r) => r[6] === 5);
-  const wood = rows.filter((r) => r[6] === 0);
-  assert.equal(cloth.length, F.count * 5 * 6 * 6, 'each flag 5 by 6 squares, so waves can run down it and its top edge bends with the line');
-  // blue, white, red, green, yellow, and round again
-  const colourOf = (r) => r.slice(7, 10).map((x) => x.toFixed(2)).join(',');
-  const order = [];
-  for (const r of cloth) if (order[order.length - 1] !== colourOf(r)) order.push(colourOf(r));
-  assert.equal(order.length, F.count, 'one colour to a flag');
-  for (let i = 5; i < order.length; i++) assert.equal(order[i], order[i - 5], 'the same five in the same order');
-  const [blue, white, red, green, yellow] = order.slice(0, 5).map((c) => c.split(',').map(Number));
-  assert.ok(blue[2] > blue[0] * 3 && white[0] > 0.6 && red[0] > red[1] * 5 && green[1] > green[0] * 3 && yellow[0] > yellow[2] * 5 && yellow[1] > 0.3, order.slice(0, 5).join(' | '));
+  // what is drawn: every flag's grid, the cord as a ribbon, the stake
+  const per = F.clothVerts / F.count;
+  assert.equal(per, 6 * 7, 'each flag 5 by 6 squares, so waves can run over it and its top edge bends with the cord');
+  assert.equal(F.verts, F.clothVerts + F.nRope * 2 + 16);
+  for (let v = 0; v < F.verts; v++) assert.equal(F.stat[v * 7], v < F.clothVerts ? 5 : 0, 'cloth, then the cord and the stake');
+  assert.equal(F.index.constructor.name, 'Uint16Array');
+  assert.equal(F.index.length, (F.count * 30 * 2 + (F.nRope - 1) * 2 + 8) * 3);
+  assert.ok(Math.max(...F.index) < F.verts);
+  // blue, white, red, green, yellow, and round again, one colour to a flag
+  const colourAt = (v) => Array.from(F.stat.subarray(v * 7 + 4, v * 7 + 7)).map((x) => +x.toFixed(2)).join(',');
+  for (let f = 0; f < F.count; f++) for (let k = 0; k < per; k++) assert.equal(colourAt(f * per + k), colourAt(f * per), 'one colour to a flag');
+  for (let f = 5; f < F.count; f++) assert.equal(colourAt(f * per), colourAt((f - 5) * per), 'the same five in the same order');
+  const [blue, white, red, green, yellow] = [0, 1, 2, 3, 4].map((f) => colourAt(f * per).split(',').map(Number));
+  assert.ok(blue[2] > blue[0] * 3 && white[0] > 0.6 && red[0] > red[1] * 5 && green[1] > green[0] * 3 && yellow[0] > yellow[2] * 5 && yellow[1] > 0.3);
   // the line: tied to the trunk's own wood about 2.5 m up, down to a stake 3.7 m off that starts under the ground
   const trunk = T.branches.find((b) => b.level === 0);
   const tie = trunk.nodes.reduce((a, b) => (Math.abs(b.p[1] - 2.5) < Math.abs(a.p[1] - 2.5) ? b : a));
   near(Math.hypot(F.from[0] - tie.p[0], F.from[2] - tie.p[2]), tie.r, 1e-6, 'on the bark');
   assert.ok(Math.abs(F.from[1] - 2.5) < 0.5 && F.top[1] > 1.5 && F.top[1] < F.from[1], 'sloping down from the tree');
   near(Math.hypot(F.top[0], F.top[2]), Math.hypot(3.6, 0.8), 1e-6, 'the stake 3.7 m from the foot of the tree');
-  assert.ok(Math.min(...wood.map((r) => r[1])) < -0.5, 'the stake goes into the ground');
-  // every flag hangs from the line, between the trunk and the stake, and none reaches the ground hanging straight
-  const along = (p) => ((p[0] - F.from[0]) * (F.top[0] - F.from[0]) + (p[2] - F.from[2]) * (F.top[2] - F.from[2])) / ((F.top[0] - F.from[0]) ** 2 + (F.top[2] - F.from[2]) ** 2);
-  for (const r of cloth) {
-    const t = along(r);
-    assert.ok(t > 0.03 && t < 0.97, 'between the two');
-    const straight = F.from[1] + (F.top[1] - F.from[1]) * t;
-    assert.ok(r[1] <= straight + 1e-6 && r[1] > straight - 0.41, 'on the sagging line');
-    assert.ok(r[1] - 0.36 > 0.9, 'clear of the ground');
-    assert.ok(Math.abs(r[3]) <= 0.135 + 1e-6 && r[4] >= 0 && r[4] <= 0.36 + 1e-6);
-  }
-  assert.ok(F.lo[0] <= Math.min(...rows.map((r) => r[0])) - 0.36 + 1e-5 && F.hi[1] >= Math.max(...rows.map((r) => r[1])), 'the tree picture has room for them blown out');
-  // the cloth, worked out as the shader does: hanging straight in still air, lifted by the wind across the line,
-  // dragged by the wind along it, and its waves running downwind
-  const sh = readSrc('engine/shaders/tree.js');
-  assert.ok(sh.includes('float lift = blow * abs(across);') && sh.includes('float run = x * along + d * sqrt(max(1.0 - along * along, 0.0));') &&
-    sh.includes('float wave = sin(uFlutter * 9.0 + phase - run * 14.0) * 0.6 + sin(uFlutter * 15.0 + phase * 1.7 - run * 23.0) * 0.3;') &&
-    sh.includes('float rock = 0.22 * min(uWindStr, 1.5) * abs(along) * osc(1.3, phase);') &&
-    sh.includes('float a = lift + ropeSwing * sign(across) + rock + wave * 0.45 * min(uWindStr * 2.0, 1.0) * (1.0 + 0.6 * abs(along)) * (d / 0.36);') &&
-    sh.includes('return (out1 * sin(a) - vec3(0.0, 1.0, 0.0) * cos(a) + T * (along * 0.35 * min(blow, 1.0))) * d;') &&
-    sh.includes('return rope(t) + cloth(T, x, d, phase, gust);'));
-  // the shader's clock: whole cycles in 2400 s (tree.js osc)
-  const osc = (w, ph, clock) => Math.sin(Math.floor((w * 2400) / (2 * Math.PI) + 0.5) * ((2 * Math.PI) / 2400) * clock + ph);
-  // [along the line, level across it, up]; the wind blows at the angle dir to the line (0 = along it)
-  const waveAt = (x, d, clock, dir) => {
-    const along = Math.cos(dir);
-    const run = x * along + d * Math.sqrt(Math.max(1 - along * along, 0));
-    return Math.sin(clock * 9 - run * 14) * 0.6 + Math.sin(clock * 15 - run * 23) * 0.3;
-  };
-  const clothAt = (x, d, str, gust, clock, dir) => {
-    const along = Math.cos(dir);
-    const across = Math.sin(dir);
-    const blow = Math.min(Math.max(str * (0.55 + 0.35 * gust), 0), 1.35);
-    const rock = 0.22 * Math.min(str, 1.5) * Math.abs(along) * osc(1.3, 0, clock);
-    const a = blow * Math.abs(across) + rock + waveAt(x, d, clock, dir) * 0.45 * Math.min(str * 2, 1) * (1 + 0.6 * Math.abs(along)) * (d / 0.36);
-    return [x + along * 0.35 * Math.min(blow, 1) * d, (across < 0 ? -1 : 1) * Math.sin(a) * d, -Math.cos(a) * d];
-  };
-  const Q = Math.PI / 2;
-  assert.deepEqual(clothAt(0, 0.36, 0, 0, 1.7, Q).map((v) => +v.toFixed(12)), [0, 0, -0.36], 'still air: straight down, whatever the clock says');
-  assert.ok(clothAt(0, 0.36, 1, 0, 0, Q)[1] > 0.1 && clothAt(0, 0.36, 2.4, 1, 0, Q)[1] > clothAt(0, 0.36, 1, 0, 0, Q)[1], 'blown downwind, further in a gale');
-  assert.ok(clothAt(0, 0.36, 1, 0, 0, -Q)[1] < -0.1, 'and to the other side when the wind turns round');
-  assert.ok(Math.abs(clothAt(0, 0.36, 1, 0, 0.1, Q)[1] - clothAt(0, 0.36, 1, 0, 0.3, Q)[1]) > 0.01, 'and waving');
-  near(Math.hypot(...clothAt(0, 0.2, 1.3, 0.5, 2, Q)), 0.2, 1e-9, 'the cloth does not stretch');
-  // a wind along the line cannot lift a flag held along its top: the hem trails downwind
-  const hem = clothAt(0, 0.36, 1, 0, 0, 0);
-  assert.ok(hem[0] > 0.05 && clothAt(0, 0.36, 1, 0, 0, Math.PI)[0] < -0.05, 'the hem trails the way the wind goes');
-  assert.ok(Math.hypot(...hem) < 0.36 * 1.07, 'hardly stretched by it');
-  // the waves run downwind through the cloth: what is at one point now is a step further downwind a moment later
-  // (the slower wave moves 9 / 14 m a second), and across the wind the cloth moves as one
-  const h = 0.005;
-  for (const dir of [0, 0.7, Q, 2.4, Math.PI]) {
-    const al = Math.cos(dir);
-    const k = [al, Math.sqrt(1 - al * al)];
-    const slow = (x, d, clock) => Math.sin(clock * 9 - (x * k[0] + d * k[1]) * 14);
-    near(slow(0.03 + k[0] * h, 0.2 + k[1] * h, 0.4 + (14 * h) / 9), slow(0.03, 0.2, 0.4), 1e-9, 'downwind, at ' + dir);
-    near(waveAt(0.03 - k[1] * h, 0.2 + k[0] * h, 0.4, dir), waveAt(0.03, 0.2, 0.4, dir), 1e-9, 'one crest across the wind, at ' + dir);
-  }
-  assert.ok(Math.abs(waveAt(0.1, 0.2, 0.4, 0) - waveAt(-0.1, 0.2, 0.4, 0)) > 0.05, 'in a wind along the line the waves cross the flag');
-  near(waveAt(0.1, 0.2, 0.4, Q), waveAt(-0.1, 0.2, 0.4, Q), 1e-9, 'in a wind across it they run down it');
-  // 2026-11-24 the user: "prayer flag rope is not moving based on wind direction its looks like flags are bindings on
-  // rod or stick". The line, worked out as the shader does (tree.js rope()): it hangs between its two ends and the
-  // wind across it swings it over downwind like a skipping rope
-  assert.ok(sh.includes('float tilt = atan(0.55 * pow(uWindStr, 1.3) * (1.0 + 0.35 * gR) * acrossR);') &&
-    sh.includes('float stir = pow(min(uWindStr, 1.5) / 1.5, 0.6);') &&
-    sh.includes('ropeSwing = (osc(3.45, 0.0) * 0.7 + osc(5.65, 1.7) * 0.3) * 0.32 * stir * abs(acrossR) * (1.0 + 0.4 * gR);') &&
-    sh.includes('ropeBounce = 1.0 + 0.16 * stir * (osc(4.7, 0.6) * 0.6 + osc(7.3, 2.1) * 0.4) * (1.0 + 0.5 * gR);') &&
-    sh.includes('ropeRipple = 0.045 * stir;') &&
-    sh.includes('float ph = tilt + ropeSwing;') && sh.includes('ph = sign(ph) * min(abs(ph), 1.2 + 0.3 * tanh(max(abs(ph) - 1.2, 0.0) / 0.3));') &&
-    sh.includes('ropeHang = vec3(0.0, -cos(ph), 0.0) + ropeC * sin(ph);') &&
-    sh.includes('float ripple = ropeRipple * (osc(6.3, -12.6 * t) * 0.7 + osc(9.4, 2.0 - 18.8 * t) * 0.3);') &&
-    sh.includes('return mix(uRopeFrom, uRopeTo, t) + ropeHang * (uRopeSag * ropeBounce * b + ripple * b) + ropeTie * (1.0 - t);'), 'the line in the shader');
-  const fg = readSrc('engine/foreground.js');
-  assert.ok(fg.includes("p.set('uRopeFrom', this.flagLine.from);") && fg.includes("p.set('uRopeTo', this.flagLine.top);") && fg.includes("p.set('uRopeSag', this.flagLine.sag);"));
-  const chord = [F.top[0] - F.from[0], F.top[1] - F.from[1], F.top[2] - F.from[2]];
-  const cLen = Math.hypot(chord[0], chord[2]);
-  const C = [-chord[2] / cLen, 0, chord[0] / cLen]; // level, across the line
-  const A = [chord[0] / cLen, 0, chord[2] / cLen]; // level, along it
-  const ropeAt = (t, W, str, gust, clock) => {
-    const across = W[0] * C[0] + W[2] * C[2];
-    const tilt = Math.atan(0.55 * Math.pow(str, 1.3) * (1 + 0.35 * gust) * across);
-    const stir = Math.pow(Math.min(str, 1.5) / 1.5, 0.6);
-    const swing = (osc(3.45, 0, clock) * 0.7 + osc(5.65, 1.7, clock) * 0.3) * 0.32 * stir * Math.abs(across) * (1 + 0.4 * gust);
-    const bounce = 1 + 0.16 * stir * (osc(4.7, 0.6, clock) * 0.6 + osc(7.3, 2.1, clock) * 0.4) * (1 + 0.5 * gust);
-    let ph = tilt + swing;
-    ph = Math.sign(ph) * Math.min(Math.abs(ph), 1.2 + 0.3 * Math.tanh(Math.max(Math.abs(ph) - 1.2, 0) / 0.3));
-    const hang = [C[0] * Math.sin(ph), -Math.cos(ph), C[2] * Math.sin(ph)];
-    const b = 4 * t * (1 - t);
-    const ripple = 0.045 * stir * (osc(6.3, -12.6 * t, clock) * 0.7 + osc(9.4, 2 - 18.8 * t, clock) * 0.3);
-    return [0, 1, 2].map((k) => F.from[k] + chord[k] * t + hang[k] * (F.sag * bounce * b + ripple * b));
-  };
-  const offAt = (p, t) => [0, 1, 2].map((k) => p[k] - (F.from[k] + chord[k] * t)); // from the straight line
-  const sideOf = (p, t) => { const o = offAt(p, t); return o[0] * C[0] + o[2] * C[2]; };
-  const lengthOf = (W, str, gust, clock) => {
-    let l = 0;
-    for (let i = 0; i < 64; i++) { const a = ropeAt(i / 64, W, str, gust, clock); const b = ropeAt((i + 1) / 64, W, str, gust, clock); l += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); }
-    return l;
-  };
-  const still = lengthOf(C, 0, 0, 0);
+  assert.ok(Math.min(...Array.from({ length: 16 }, (_, q) => F.stake[q * 6 + 1])) < -0.5, 'the stake goes into the ground');
   near(F.sag, 0.4, 1e-9, 'a sag of about a tenth of the line');
-  // the line as built is the line in still air, whatever the clock
-  const line = rows.filter((r) => r[6] === 0 && r[3] === 1);
-  assert.equal(line.length, 16 * 6, 'the line: 16 pieces, each knowing where it is along the line');
-  for (const clock of [0, 3.3, 517]) {
-    for (const r of line) {
-      const p = ropeAt(r[5], C, 0, 0, clock);
-      near(Math.hypot(p[0] - r[0], p[1] + r[4] - r[1], p[2] - r[2]), 0, 1e-5, 'still air: where it was built');
-      near(sideOf(p, r[5]), 0, 1e-9, 'still air: in the upright plane through its ends');
+  // as built (and so in still air): the cord sags between its ends, every flag hangs straight down from it, clear of the
+  // ground, and each flag's top edge is the cord itself (sewn on)
+  const sim = new LE.FlagSim(F);
+  const out = sim.write(new Float32Array(F.verts * 6));
+  const along = (p) => ((p[0] - F.from[0]) * chord[0] + (p[2] - F.from[2]) * chord[2]) / (chord[0] ** 2 + chord[2] ** 2);
+  near(F.ropeT[0], 0, 0, 'from the trunk');
+  near(F.ropeT[F.nRope - 1], 1, 0, 'to the stake');
+  for (let k = 0; k < F.nRope; k++) {
+    const p = F.rest.subarray(k * 3, k * 3 + 3);
+    const t = F.ropeT[k];
+    near(along(p), t, 1e-9, 'the cord in the upright plane through its ends');
+    near(p[1], F.from[1] + chord[1] * t - 4 * F.sag * t * (1 - t), 1e-9, 'sagging');
+    for (const [q, dy] of [[0, 0.006], [1, -0.006]]) {
+      const o = (F.clothVerts + k * 2 + q) * 6;
+      near(Math.hypot(out[o] - p[0], out[o + 1] - dy - p[1], out[o + 2] - p[2]), 0, 1e-6, 'drawn as a ribbon on edge');
     }
   }
-  // the wind across the line pushes its middle over downwind, further in a gale, and the other way round when the
-  // wind turns; it swings about that
-  const tiltAt = (W, str, gust, clock) => { const o = offAt(ropeAt(0.5, W, str, gust, clock), 0.5); return Math.atan2(o[0] * C[0] + o[2] * C[2], -o[1]) / (Math.PI / 180); };
-  // (over a minute of the clock: the swing goes either way about the lean)
-  const clocks = Array.from({ length: 240 }, (_, i) => i * 0.25);
-  const span = (fn) => { const v = clocks.map(fn); return { lo: Math.min(...v), hi: Math.max(...v), mean: v.reduce((a, x) => a + x, 0) / v.length }; };
-  const back = [-C[0], 0, -C[2]];
-  const breeze = span((c) => tiltAt(C, 1, 0, c));
-  const gale = span((c) => tiltAt(C, 2.4, 0.5, c));
-  assert.ok(breeze.mean > 22 && breeze.mean < 36, `a strong breeze across it: ${breeze.mean.toFixed(0)}° over on average`);
-  assert.ok(gale.mean > 50 && gale.mean < 80 && gale.lo > breeze.mean, `a storm: ${gale.mean.toFixed(0)}° over, never less than ${gale.lo.toFixed(0)}°`);
-  assert.ok(gale.hi < 87, `never over the top of its ends: at most ${gale.hi.toFixed(0)}°`);
-  assert.ok(span((c) => tiltAt(back, 1, 0, c)).mean < -22 && span((c) => tiltAt(back, 2.4, 0.5, c)).hi < -30, 'and over the other way when the wind turns round');
-  // 2026-11-26 the user, of 2.9.0: "prayer flag rope not waving when wind". It swung 0.12 * uWindStr: in their
-  // usual breeze (5-10 km/h, uWindStr about 0.35) 2 degrees, its middle 1-2 cm, under a pixel on their screens
-  // (where a pixel is about 3 cm at the flags). Now it swings and bounces enough to see.
-  const light = (5 / 30) ** 0.8; // 5 km/h at the tree, as foreground.js _wind
-  const mid = (W, str, k) => span((c) => ropeAt(0.5, W, str, 0, c)[k]);
-  const sideRange = (W, str) => span((c) => sideOf(ropeAt(0.5, W, str, 0, c), 0.5));
-  const swingLight = sideRange(C, light), swingUsual = sideRange(C, (8 / 30) ** 0.8), swingStrong = sideRange(C, 1);
-  assert.ok(swingLight.hi - swingLight.lo > 0.05, `at 5 km/h across it, its middle swings ${((swingLight.hi - swingLight.lo) * 100).toFixed(0)} cm`);
-  assert.ok(swingUsual.hi - swingUsual.lo > 0.07, `at 8 km/h ${((swingUsual.hi - swingUsual.lo) * 100).toFixed(0)} cm`);
-  assert.ok(swingStrong.hi - swingStrong.lo > 0.12 && swingStrong.hi - swingStrong.lo > swingUsual.hi - swingUsual.lo, `in a strong breeze ${((swingStrong.hi - swingStrong.lo) * 100).toFixed(0)} cm`);
-  const upAlong = mid(A, (8 / 30) ** 0.8, 1);
-  assert.ok(upAlong.hi - upAlong.lo > 0.02, `a wind along it bounces it up and down: ${((upAlong.hi - upAlong.lo) * 100).toFixed(1)} cm`);
-  const calm = mid(C, 0, 1);
-  near(calm.hi - calm.lo, 0, 1e-12, 'still air: it hangs still');
-  assert.ok(Math.abs(tiltAt(C, 1, 0, 0.4) - tiltAt(C, 1, 0, 1.3)) > 2, 'it swings');
-  // a wind along the line can't swing it, from either end
-  for (const W of [A, [-A[0], 0, -A[2]]]) for (const clock of [0, 0.7, 9]) for (let t = 0; t <= 1; t += 0.125) near(sideOf(ropeAt(t, W, 2.4, 1, clock), t), 0, 1e-9, 'a wind along the line');
-  // the ends stay tied (the shader's tree end moves only with the trunk), and the line hardly stretches
-  for (const [W, str] of [[C, 1], [C, 2.4], [A, 2.4], [[0.6, 0, 0.8], 1.7]]) {
-    for (const clock of [0, 2.2]) {
-      near(Math.hypot(...offAt(ropeAt(0, W, str, 1, clock), 0)), 0, 1e-12, 'tied at the tree');
-      near(Math.hypot(...offAt(ropeAt(1, W, str, 1, clock), 1)), 0, 1e-12, 'tied at the stake');
-      near(lengthOf(W, str, 1, clock) / still, 1, 0.03, 'its length');
-    }
-  }
-  assert.ok(sh.includes('ropeTie = windOffset(uRopeFrom, vec4(0.0), gustAt(uRopeFrom));'), 'the tree end goes with the trunk');
-  // every flag knows its place on the line from where it was built, so its top edge is on the line where it is now
-  for (const r of cloth) {
-    const t0 = ((r[0] - F.from[0]) * chord[0] + (r[2] - F.from[2]) * chord[2]) / (chord[0] ** 2 + chord[2] ** 2);
-    const rest = ropeAt(t0, C, 0, 0, 0);
-    near(Math.hypot(rest[0] - r[0], rest[1] - r[1], rest[2] - r[2]), 0, 1e-5, 'a flag on the line');
-  }
-  // the tree's picture has room for the line swung out in a storm with its flags blown out level from it
-  const SWAY_ROOM = 1.2; // foreground.js: room above the tree's box for the crown, the line and the flags blown up
-  for (const W of [C, [-C[0], 0, -C[2]]]) {
-    for (const clock of [0, 0.5, 1.1, 2.9]) {
-      for (let t = 0; t <= 1; t += 0.05) {
-        const p = ropeAt(t, W, 2.4, 1, clock);
-        for (const k of [0, 2]) assert.ok(p[k] - 0.36 >= F.lo[k] - 1e-6 && p[k] + 0.36 <= F.hi[k] + 1e-6, 'room across');
-        assert.ok(p[1] - 0.36 >= F.lo[1] - 1e-6 && p[1] + 0.36 <= F.hi[1] + SWAY_ROOM, 'room up and down');
+  for (let f = 0; f < F.count; f++) {
+    const g = F.flags[f].grid;
+    for (let j = 0; j <= 6; j++) {
+      for (let i = 0; i <= 5; i++) {
+        const k = g[j * 6 + i];
+        if (j === 0) assert.ok(k < F.nRope, 'its top edge is on the cord');
+        const p = F.rest.subarray(k * 3, k * 3 + 3);
+        const top = F.rest.subarray(g[i] * 3, g[i] * 3 + 3);
+        near(Math.hypot(p[0] - top[0], p[2] - top[2]), 0, 1e-9, 'hanging straight');
+        near(top[1] - p[1], (j * 0.36) / 6, 1e-9, '36 cm long');
+        const t = along(p);
+        assert.ok(t > 0.03 && t < 0.97, 'between the two');
+        assert.ok(p[1] > 0.9, 'clear of the ground');
+        const o = (f * per + j * 6 + i) * 6;
+        near(Math.hypot(out[o] - p[0], out[o + 1] - p[1], out[o + 2] - p[2]), 0, 1e-6, 'drawn where it is');
+        near(Math.hypot(out[o + 3], out[o + 4], out[o + 5]), 1, 1e-5, 'facing a way');
       }
     }
   }
+  for (const { grid } of F.flags) {
+    let w = 0;
+    for (let i = 0; i < 5; i++) w += Math.hypot(...[0, 1, 2].map((c) => F.rest[grid[i + 1] * 3 + c] - F.rest[grid[i] * 3 + c]));
+    assert.ok(w > 0.26 && w < 0.3, `about 27 cm along the cord: ${(w * 100).toFixed(1)} cm`);
+  }
+  // the tree's picture has room for the line swung out in a storm with its flags blown out level from it
+  for (let k = 0; k < F.n; k++) {
+    for (let c = 0; c < 3; c++) assert.ok(F.rest[k * 3 + c] - F.lo[c] >= 0.36 + 0.59 && F.hi[c] - F.rest[k * 3 + c] >= 0.36 + 0.59, 'room');
+  }
+  // the GPU only draws the points where the simulation has them
+  const sh = readSrc('engine/shaders/tree.js');
+  const vs = sh.slice(sh.indexOf('S.treeFlagVertex'), sh.indexOf('}`;', sh.indexOf('S.treeFlagVertex')));
+  assert.ok(vs.includes('vPos = uSite + aP;') && vs.includes('vN = aN;') && vs.includes('vUV = aQ.zw;') && !vs.includes('sin(') && !vs.includes('uFlutter'), 'no waves made up in the shader');
+  assert.ok(!sh.includes('uRopeSag') && !sh.includes('uRopeFrom'));
   assert.ok(sh.includes('} else if (kind == 5) {') && sh.includes('alb = vSide * (0.82 + 0.18 * smoothstep(1.0, 0.75, vUV.y)) * (0.9 + 0.2 * vr);'), 'drawn as cloth in its colour');
+  const fg = readSrc('engine/foreground.js');
+  assert.ok(fg.includes('this.flagSim = new LE.FlagSim(F);') && fg.includes('this.flagSim.write(this.flagNow);') && fg.includes('gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.flagNow);') &&
+    fg.includes('gl.drawElements(gl.TRIANGLES, this.flagLine.index.length, gl.UNSIGNED_SHORT, 0);'));
+  assert.ok(!fg.includes('function buildFlags'), 'built in flags.js only');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('<script src="src/engine/flags.js"></script>') > 0 && html.indexOf('src/engine/flags.js') < html.indexOf('src/engine/foreground.js'), 'loaded before the foreground');
   // the switch: on unless turned off, from the address, the app and Lively; the foreground follows it
   assert.equal(load(['config.js']).LE.config.flags, true);
   assert.equal(load(['config.js'], { search: '?flags=0' }).LE.config.flags, false);
   assert.ok(readSrc('main.js').includes("case 'flags': // the foreground reads it every frame"));
   assert.ok(readSrc('services/host.js').includes("flags: [c.flags, 'flags'],"));
-  assert.ok(readSrc('engine/foreground.js').includes('const flagsOn = R.cfg.flags !== false;'));
+  assert.ok(fg.includes('const flagsOn = R.cfg.flags !== false;'));
   assert.ok(readSrc('ui/debugpanel.js').includes("['Prayer flags', 'flags',"));
+});
+
+test('prayer flags: in still air they hang as built and come to rest; in calm air they stir, as the leaves do', () => {
+  const L = flagLine();
+  const { F, C } = L;
+  // the deepest lull of still air: nothing but their weight
+  const sim = flagRun(L, { kmh: 0, dir: C, secs: 10, air: 'lull' });
+  let off = 0;
+  for (let i = 0; i < F.n; i++) off = Math.max(off, Math.hypot(sim.x[i * 3] - F.rest[i * 3], sim.x[i * 3 + 1] - F.rest[i * 3 + 1], sim.x[i * 3 + 2] - F.rest[i * 3 + 2]));
+  assert.ok(off < 0.02, `hanging as built, at most ${(off * 100).toFixed(1)} cm off`);
+  assert.ok(sim.asleep, 'and at rest: no more work until the air stirs or the trunk moves');
+  const steps = sim.steps;
+  sim.step(1 / 30, { speed: 0, dir: C, gust: () => -1, tw: 10, tie0: F.from, tie1: F.from, hz: 15 });
+  assert.equal(sim.steps, steps, 'asleep');
+  sim.step(1 / 30, { speed: 0, dir: C, gust: () => -1, tw: 10, tie0: F.from, tie1: [F.from[0] + 0.01, F.from[1], F.from[2]], hz: 15 });
+  assert.ok(!sim.asleep && sim.steps > steps, 'the trunk moving wakes it');
+  const s2 = flagRun(L, { kmh: 0, dir: C, secs: 6, air: 'lull' });
+  s2.step(1 / 30, { speed: 0, dir: C, gust: () => 1, tw: 6, tie0: F.from, tie1: F.from, hz: 15 });
+  assert.ok(!s2.asleep, 'and so does a puff');
+  // 0 km/h by the weather, the tree's gusts as ever: the leaves tremble, and the flags stir and ripple, their hems
+  // a few centimetres, the cord a little; never blown out
+  const hem = [];
+  const cord = [];
+  flagRun(L, { kmh: 0, dir: C, secs: 40, each: (s, t) => t > 3 && (hem.push(hemOf(L, s, C)), cord.push(cordMiddle(L, s, C).side)) });
+  const sides = hem.map((h) => h.side);
+  const moved = Math.max(...sides) - Math.min(...sides);
+  assert.ok(moved > 0.02 && moved < 0.15, `calm air: the hem moves over ${(moved * 100).toFixed(1)} cm`);
+  assert.ok(Math.max(...hem.map((h) => h.lift)) < 30, 'never blown out');
+  const windows = [];
+  for (let i = 0; i + 300 <= sides.length; i += 300) windows.push(Math.max(...sides.slice(i, i + 300)) - Math.min(...sides.slice(i, i + 300)));
+  assert.ok(windows.filter((w) => w > 0.005).length >= windows.length * 0.6, `stirring most of the time: ${windows.map((w) => (w * 100).toFixed(1)).join(' ')} cm in each 10 s`);
+  assert.ok(Math.max(...cord) - Math.min(...cord) > 0.01, 'the cord too');
+});
+
+test('prayer flags: a wind across the line lifts them and leans the cord over, more as it blows harder, and with its gusts', () => {
+  const L = flagLine();
+  const { C } = L;
+  const res = {};
+  for (const kmh of [5, 8, 12, 20]) {
+    const r = { side: [], up: [], lift: [], hem: [], g: [] };
+    flagRun(L, {
+      kmh,
+      dir: C,
+      secs: 35,
+      each: (s, t, g) => {
+        if (t <= 5) return;
+        const m = cordMiddle(L, s, C);
+        const h = hemOf(L, s, C);
+        r.side.push(m.side);
+        r.up.push(m.up);
+        r.lift.push(h.lift);
+        r.hem.push(h.side);
+        r.g.push(g);
+      },
+    });
+    r.lean = mean(r.side);
+    r.swing = spread(r.side);
+    r.liftMean = mean(r.lift);
+    r.flaps = swingsPerSecond(r.hem, 30);
+    // the cord's lean follows the gusts at the flags (over a second, within a second after them)
+    const S = smoothed(r.side, 15);
+    const G = smoothed(r.g, 15);
+    r.follow = Math.max(...[0, 6, 12, 18, 24, 30].map((lag) => correlation(S.slice(lag), G.slice(0, G.length - lag))));
+    res[kmh] = r;
+  }
+  const say = (k) => `${k} km/h: cord over ${(res[k].lean * 100).toFixed(0)} ±${(res[k].swing * 100).toFixed(1)} cm, flags lifted ${res[k].liftMean.toFixed(0)}°, ${res[k].flaps.toFixed(1)} flaps a second, following the gusts ${res[k].follow.toFixed(2)}`;
+  console.log('  ' + [5, 8, 12, 20].map(say).join('\n  '));
+  for (const [a, b] of [[5, 8], [8, 12], [12, 20]]) {
+    assert.ok(res[b].lean > res[a].lean && res[b].liftMean > res[a].liftMean, `harder: further over (${say(a)}; ${say(b)})`);
+  }
+  assert.ok(res[5].lean > 0.04 && res[5].liftMean > 8 && res[5].liftMean < 40, 'a light breeze: the flags stir and lift a little (' + say(5) + ')');
+  assert.ok(res[20].liftMean > 65 && res[20].lean > 0.3, 'a fresh breeze: blown out (' + say(20) + ')');
+  assert.ok(Math.max(...res[20].up) < 0, 'never over the top');
+  // it moves, and not too much: 2.9.1 swung it regularly ±7° whatever the gusts did
+  assert.ok(res[8].swing > 0.015 && res[8].swing < 0.09, 'at 8 km/h it swings, moderately: ' + say(8));
+  assert.ok(res[20].swing < res[8].swing * 1.2, 'blown out, it swings less');
+  // flapping faster the harder it blows (St·U/L), never in slow motion in a lull
+  assert.ok(res[5].flaps > 0.2 && res[20].flaps > res[8].flaps && res[20].flaps > 2 && res[20].flaps < 6.5, 'flapping: ' + say(8) + '; ' + say(20));
+  // (half a minute holds only a few gusts, so any one wind says little on its own)
+  for (const k of [5, 8, 12]) assert.ok(res[k].follow > 0.3, 'with the gusts: ' + say(k));
+  assert.ok(mean([5, 8, 12].map((k) => res[k].follow)) > 0.5, 'with the gusts, on the whole');
+  // never frozen: the middle flag's hem moves in every two seconds
+  for (let i = 0; i + 60 <= res[8].hem.length; i += 60) {
+    const w = res[8].hem.slice(i, i + 60);
+    assert.ok(Math.max(...w) - Math.min(...w) > 0.01, `moving at ${(i / 30 + 5).toFixed(0)} s`);
+  }
+});
+
+test('prayer flags: a wind along the line trails them and hardly swings the cord; a wind that turns blows them the other way', () => {
+  const L = flagLine();
+  const { C, A } = L;
+  const back = (v) => [-v[0], 0, -v[2]];
+  const run = (kmh, dir, s) => {
+    const r = { side: [], up: [], hem: [], lift: [] };
+    flagRun(L, {
+      kmh,
+      dir,
+      secs: 30,
+      each: (sim, t) => {
+        if (t <= 5) return;
+        const m = cordMiddle(L, sim, s);
+        r.side.push(m.side);
+        r.up.push(m.up);
+        const h = hemOf(L, sim, dir);
+        r.hem.push(h.side);
+        r.lift.push(h.lift);
+      },
+    });
+    return r;
+  };
+  for (const dir of [A, back(A)]) {
+    const r = run(15, dir, C);
+    const say = `cord ${(mean(r.side) * 100).toFixed(1)} ±${(spread(r.side) * 100).toFixed(1)} cm across, at most ${(Math.max(...r.up) * 100).toFixed(0)} cm up; hems ${(mean(r.hem) * 100).toFixed(0)} cm downwind`;
+    assert.ok(Math.abs(mean(r.side)) < 0.04 && spread(r.side) < 0.12, '15 km/h along the line: no lean across it, and no whirling like a skipping rope: ' + say);
+    assert.ok(Math.max(...r.up) < -0.1, 'it still sags: ' + say);
+    assert.ok(mean(r.hem) > 0.03, 'the hems trail downwind: ' + say);
+  }
+  const over = run(8, back(C), C);
+  assert.ok(mean(over.side) < -0.1 && mean(over.lift) > 20, `the wind round the other way: the cord over to the other side (${(mean(over.side) * 100).toFixed(0)} cm), the flags lifted that way`);
+  assert.ok(mean(over.hem) > 0.1, 'downwind');
+});
+
+test('prayer flags: the cord is tied to the trunk and goes with it; nothing stretches, leaves its room or breaks, even in a storm', () => {
+  const L = flagLine();
+  const { F, C, A } = L;
+  // the tree end is where the trunk is drawn, every frame
+  let moved = 0;
+  flagRun(L, {
+    kmh: 12,
+    dir: C,
+    secs: 10,
+    each: (s, t, g, tie) => {
+      near(Math.hypot(s.x[0] - tie[0], s.x[1] - tie[1], s.x[2] - tie[2]), 0, 1e-12, 'tied at the tree');
+      moved = Math.max(moved, Math.hypot(tie[0] - F.from[0], tie[2] - F.from[2]));
+      near(Math.hypot(...[0, 1, 2].map((c) => s.x[(F.nRope - 1) * 3 + c] - F.rest[(F.nRope - 1) * 3 + c])), 0, 1e-12, 'tied at the stake');
+    },
+  });
+  assert.ok(moved > 0.001, 'the trunk sways it');
+  // a trunk swaying further pulls the near end of the cord after it, not the far end
+  const push = (t) => [F.from[0] + C[0] * 0.08 * Math.min(t, 1), F.from[1], F.from[2] + C[2] * 0.08 * Math.min(t, 1)];
+  const s = flagRun(L, { kmh: 0, dir: C, secs: 1.5, air: 'lull', tie: push });
+  const went = (k) => (s.x[k * 3] - F.rest[k * 3]) * C[0] + (s.x[k * 3 + 2] - F.rest[k * 3 + 2]) * C[2];
+  assert.ok(went(1) > 0.04 && went(1) > went(F.nRope >> 1) && Math.abs(went(F.nRope - 2)) < 0.02, `near end ${(went(1) * 100).toFixed(1)} cm, middle ${(went(F.nRope >> 1) * 100).toFixed(1)} cm, far end ${(went(F.nRope - 2) * 100).toFixed(1)} cm`);
+  // a storm, across and along, and the speeds between: the cord no longer than it is, the cloth hardly stretched,
+  // everything inside the room the tree's picture keeps for it
+  const L0 = cordLength(F, F.rest);
+  const cloth = [];
+  for (let c = 0; c < F.links.i.length; c++) if (F.links.kind[c] === 1) cloth.push(c);
+  // (in a wind along the line, the cloth pulled along the cord gives a few millimetres, more for a moment in a gale:
+  // the flags are drawn smaller than that)
+  for (const [kmh, dir, give] of [[89, C, 0.02], [89, A, 0.07], [25, C, 0.02], [35, [0.6, 0, 0.8], 0.07], [12, C, 0.02]]) {
+    let worst = 0;
+    const weave = [];
+    flagRun(L, {
+      kmh,
+      dir,
+      secs: 15,
+      each: (sm) => {
+        worst = Math.max(worst, Math.abs(cordLength(F, sm.x) / L0 - 1));
+        let m = 0;
+        for (const c of cloth) {
+          const i = F.links.i[c] * 3;
+          const j = F.links.j[c] * 3;
+          m = Math.max(m, Math.hypot(sm.x[j] - sm.x[i], sm.x[j + 1] - sm.x[i + 1], sm.x[j + 2] - sm.x[i + 2]) / F.links.rest[c] - 1);
+        }
+        weave.push(m);
+        for (let k = 0; k < F.n * 3; k++) assert.ok(Number.isFinite(sm.x[k]) && sm.x[k] >= F.lo[k % 3] && sm.x[k] <= F.hi[k % 3], 'in its room');
+      },
+    });
+    weave.sort((a, b) => a - b);
+    const say = `${kmh} km/h: the cord ${(worst * 100).toFixed(2)} % longer at most, the cloth ${(weave[weave.length >> 1] * 100).toFixed(1)} % (at most ${(weave[weave.length - 1] * 100).toFixed(1)} %)`;
+    assert.ok(worst < 0.02 && weave[weave.length >> 1] < give && weave[weave.length - 1] < 0.16, say);
+  }
+});
+
+test('prayer flags: the same at any frame rate, back after a pause as if never gone, never a loop, and cheap', () => {
+  const L = flagLine();
+  const { F, C } = L;
+  // 15 or 30 frames a second: the same small steps, so the same flags
+  const at = (fps) => {
+    const sim = new L.LE.FlagSim(F);
+    const air = { speed: 8 / 3.6, dir: C, gust: null, tw: 0, tie0: F.from, tie1: F.from, hz: 15 };
+    sim.step(0, air);
+    for (let i = 0; i < 10 * fps; i++) sim.step(1 / fps, air);
+    return sim;
+  };
+  const a = at(30);
+  const b = at(15);
+  assert.ok(Math.abs(a.steps - b.steps) <= 1, a.steps + ' and ' + b.steps + ' steps');
+  if (a.steps === b.steps) {
+    let d = 0;
+    for (let k = 0; k < F.n * 3; k++) d = Math.max(d, Math.abs(a.x[k] - b.x[k]));
+    assert.ok(d < 1e-6, `the same at 15 and 30 frames a second: ${d} m apart`);
+  }
+  // the same wind, the same flags
+  const c = at(30);
+  assert.deepEqual(Array.from(c.x), Array.from(a.x), 'worked out the same every time');
+  // a hitch of a second: no leap, a quarter of a second worked through at most
+  const air = { speed: 8 / 3.6, dir: C, gust: null, tw: 10, tie0: F.from, tie1: F.from, hz: 15 };
+  let n = a.steps;
+  a.step(1, air);
+  assert.ok(a.steps - n <= 51, `${a.steps - n} steps after a 1 s hitch`);
+  // back after a pause (the screen locked): it starts again from hanging still, worked through at once to where the wind
+  // has it now, not the whole time it missed
+  n = a.steps;
+  a.step(30, air);
+  assert.equal(a.steps - n, 300, 'a second and a half worked through');
+  for (let k = 0; k < F.n * 3; k++) assert.ok(Number.isFinite(a.x[k]));
+  assert.ok(hemOf(L, a, C).lift > 10, 'and already in the wind');
+  // never a loop: the middle flag's hem over a minute of the tree's wind is unlike itself at any later time
+  const hem = [];
+  const t0 = process.hrtime.bigint();
+  flagRun(L, { kmh: 8, dir: C, secs: 60, each: (s, t) => t > 5 && hem.push(hemOf(L, s, C).side) });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const piece = hem.slice(0, 300);
+  let best = -1;
+  for (let lag = 150; lag + 300 <= hem.length; lag += 5) best = Math.max(best, correlation(piece, hem.slice(lag, lag + 300)));
+  assert.ok(best < 0.8, `never the same 10 s again: at most ${best.toFixed(2)} alike`);
+  // and cheap: a few hundredths of a second of the CPU for a second of it (the page, without this test's fake browser,
+  // takes about half this)
+  console.log(`  ${(ms / 60).toFixed(0)} ms for a second of the flags`);
+  assert.ok(ms / 60 < 200, `${(ms / 60).toFixed(0)} ms for a second of the flags`);
+});
+
+test('prayer flags: in the foreground, they are worked out with the tree, tied where its trunk is', () => {
+  const { fg } = newForeground();
+  assert.ok(fg.flagSim && fg.flagLine && fg.flagNow.length === fg.flagLine.verts * 6);
+  const st = { time: 0, treeKmh: 12, gustDir: [0, 1], season: [0, 1, 0, 0], astro: { dayOfYear: 310 } };
+  for (let t = 0; t <= 5; t += 1 / 30) {
+    st.time = t;
+    fg._stepWind(st);
+    const tie = fg._flagTie();
+    near(Math.hypot(fg.flagSim.x[0] - tie[0], fg.flagSim.x[1] - tie[1], fg.flagSim.x[2] - tie[2]), 0, 1e-12, 'the cord where the trunk is');
+  }
+  const F = fg.flagLine;
+  let off = 0;
+  for (let i = F.nRope; i < F.n; i++) off = Math.max(off, Math.hypot(fg.flagSim.x[i * 3] - F.rest[i * 3], fg.flagSim.x[i * 3 + 2] - F.rest[i * 3 + 2]));
+  assert.ok(off > 0.1, `blown by the tree's wind: ${(off * 100).toFixed(0)} cm`);
+  // the "Wind in the trees" setting moves them as it does the tree
+  st.treeScale = 0;
+  for (let t = 5; t <= 30; t += 1 / 30) {
+    st.time = t;
+    fg._stepWind(st);
+  }
+  let calm = 0;
+  for (let i = F.nRope; i < F.n; i++) calm = Math.max(calm, Math.hypot(fg.flagSim.x[i * 3] - F.rest[i * 3], fg.flagSim.x[i * 3 + 2] - F.rest[i * 3 + 2]));
+  assert.ok(calm < off / 2, `the tree held still: the flags only stir (${(calm * 100).toFixed(0)} cm)`);
 });
 
 test('the wind in the tree never settles into a repeating loop', () => {
@@ -1703,7 +1914,7 @@ test('the tree redraws only as often as something on it changes', () => {
 
 // ---------------------------------------------------------------- never letting frames pile up on the GPU
 function newRendererWithFence() {
-  const h = load(['engine/gl.js', 'engine/quality.js', 'engine/foreground.js', 'engine/renderer.js']);
+  const h = load(['engine/gl.js', 'engine/quality.js', 'engine/flags.js', 'engine/foreground.js', 'engine/renderer.js']);
   let now = 1000;
   h.ctx.performance = { now: () => now };
   const fences = [];
