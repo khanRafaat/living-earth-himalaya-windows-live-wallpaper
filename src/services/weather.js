@@ -47,6 +47,7 @@
   const HOURLY_VARS = [
     'temperature_2m',
     'relative_humidity_2m',
+    'precipitation_probability', // the neon dashboard's chance of rain (3.0.0); a forecast saved before then has none
     'precipitation',
     'snowfall',
     'weather_code',
@@ -70,6 +71,7 @@
       time: h.time[i] * 1000,
       temp: g('temperature_2m'),
       humidity: g('relative_humidity_2m'),
+      rainChance: g('precipitation_probability'),
       precip: g('precipitation') || 0,
       snowfall: g('snowfall') || 0,
       code: g('weather_code'),
@@ -342,6 +344,84 @@
         if (rec && rec.code !== null) {
           return Object.assign(rec, { rain: rec.precip, source: 'forecast', ageMs: age });
         }
+      }
+      return null;
+    }
+
+    /**
+     * The forecast for the next `n` hours, the one under way first: hourly records (as hourlyRecord gives them) with
+     * night: true for an hour between sunset and sunrise. Empty without a forecast. For the neon dashboard.
+     */
+    hoursAhead(nowMs = Date.now(), n = 8) {
+      const h = this.data && this.data.hourly;
+      if (!h || !h.time) return [];
+      const out = [];
+      for (let i = 0; i < h.time.length && out.length < n; i++) {
+        if (h.time[i] * 1000 <= nowMs - 3600e3) continue;
+        const r = hourlyRecord(h, i);
+        if (r.temp === null) continue;
+        r.night = this._isNight(r.time + 1800e3);
+        out.push(r);
+      }
+      return out;
+    }
+
+    /**
+     * The forecast for `n` days, today first: { time (ms, the place's midnight), min, max (°C), code (the day's weather,
+     * as a WMO code: a storm, snow or rain that lasts, else by its cloud), rainChance (%, the most for any hour, or null
+     * in a forecast saved before 3.0.0), precip (mm in all) }. A day the forecast covers for less than 18 hours is left out.
+     */
+    days(nowMs = Date.now(), n = 3) {
+      const d = this.data;
+      const h = d && d.hourly;
+      if (!h || !h.time || !h.time.length) return [];
+      // the place's days, as Open-Meteo gives them (timezone: auto); without them, the PC's
+      let starts = ((d.daily && d.daily.time) || []).map((t) => t * 1000);
+      if (!starts.length) {
+        const m = new Date(h.time[0] * 1000);
+        m.setHours(0, 0, 0, 0);
+        for (let t = m.getTime(); t <= h.time[h.time.length - 1] * 1000; t += 86400e3) starts.push(t);
+      }
+      const out = [];
+      for (const t0 of starts) {
+        if (out.length >= n || t0 + 86400e3 <= nowMs) continue;
+        const recs = [];
+        for (let i = 0; i < h.time.length; i++) {
+          const t = h.time[i] * 1000;
+          if (t >= t0 && t < t0 + 86400e3) recs.push(hourlyRecord(h, i));
+        }
+        const temps = recs.map((r) => r.temp).filter((v) => v !== null);
+        if (temps.length < 18) continue;
+        // its weather: by day (07:00 to 19:00), a storm at all, snow or rain for two hours or more, else the cloud
+        const day = recs.filter((r, i) => i >= 7 && i <= 19);
+        const count = (f) => day.filter((r) => r.code !== null && f(r.code)).length;
+        const cloud = day.map((r) => r.cloud).filter((v) => v !== null);
+        const meanCloud = cloud.length ? cloud.reduce((a, b) => a + b, 0) / cloud.length : 0;
+        let code = meanCloud < 25 ? 0 : meanCloud < 65 ? 2 : 3;
+        if (count((c) => c >= 95)) code = 95;
+        else if (count((c) => (c >= 71 && c <= 77) || c === 85 || c === 86) >= 2) code = 73;
+        else if (count((c) => c >= 51 && c <= 82) >= 2) code = 63;
+        else if (count((c) => c === 45 || c === 48) >= 3) code = 45;
+        const chances = recs.map((r) => r.rainChance).filter((v) => v !== null);
+        out.push({
+          time: t0,
+          min: Math.min(...temps),
+          max: Math.max(...temps),
+          code,
+          rainChance: chances.length ? Math.max(...chances) : null,
+          precip: recs.reduce((a, r) => a + (r.precip || 0), 0),
+        });
+      }
+      return out;
+    }
+
+    /** Whether the sun is down at this time, by the forecast's sunrise and sunset; null without them. */
+    _isNight(ms) {
+      const d = this.data && this.data.daily;
+      if (!d || !d.sunrise || !d.sunrise.length) return null;
+      for (let i = 0; i < d.sunrise.length; i++) {
+        const day = d.time && d.time[i] !== undefined ? d.time[i] * 1000 : d.sunrise[i] * 1000 - 6 * 3600e3;
+        if (ms >= day && ms < day + 86400e3) return ms < d.sunrise[i] * 1000 || ms >= d.sunset[i] * 1000;
       }
       return null;
     }

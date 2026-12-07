@@ -13,10 +13,96 @@
   const debugEl = document.getElementById('debug');
 
   LE.clock.configure(cfg.overrides);
+  // where the screens are, when the Windows app says (services/screens.js); state.js keeps it up to date
+  if (LE.Screens) LE.Screens.set(cfg.screens);
 
   const env = new LE.Environment(cfg);
   const weather = new LE.WeatherService(cfg.weather);
   const overlay = new LE.Overlay(document.getElementById('panel'), cfg);
+  // the clock in the sky (skyclock.js): a canvas of its own over the scene, drawn each second
+  const skyClock = LE.SkyClock ? new LE.SkyClock(document.body, cfg) : null;
+  window.leSetClock = (o) => skyClock && skyClock.set(o);
+  // the neon weather dashboard: in place of the panel when chosen, in its corner and at its size
+  const dashboard = LE.Dashboard && typeof document.createElement === 'function' ? new LE.Dashboard(document.body, cfg) : null;
+  if (dashboard) overlay.onApply = () => dashboard.apply();
+  function setDash(o) {
+    if (!dashboard) return;
+    const was = JSON.stringify(cfg.dash);
+    dashboard.set(o);
+    if (JSON.stringify(cfg.dash) !== was) {
+      overlay.apply();
+      updatePanels();
+    }
+  }
+  // Moving the clock and the panel (widgets.js). While they are being moved the page decides where they are: the
+  // settings that come in keep the places they have, until the app has heard of the new ones.
+  const widgets = LE.Widgets
+    ? new LE.Widgets({
+        hosted: !!cfg.hosted,
+        clockRect: () => (skyClock ? skyClock.rect() : null),
+        panelRect: () => {
+          const el = dashboard && dashboard.shown() ? dashboard.el : overlay.shown() ? overlay.root : null;
+          const r = el && el.getBoundingClientRect();
+          return r && r.width > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+        },
+        clockPos: () => {
+          const c = LE.SkyClock.sanitize(cfg.clock);
+          return { x: c.x, y: c.y };
+        },
+        panelPos: () => (cfg.dash && typeof cfg.dash.x === 'number' ? { x: cfg.dash.x, y: cfg.dash.y } : null),
+        moveClock: (p) => skyClock && skyClock.set(Object.assign({}, cfg.clock, p)),
+        movePanel: (p) => setDash(p || { x: null, y: null }),
+        // the sky picture: the box of its first tile on the page, the sky's bottom, and how much it overflows the sky
+        pictureRect: () => {
+          const info = LE.skyPicture && LE.skyPicture.info();
+          const s = LE.SkyPic.sanitize(cfg.sky);
+          if (!info || !s.on || !renderer || !renderer.w) return null;
+          const c = canvas.getBoundingClientRect();
+          if (!(c.width > 0 && c.height > 0)) return null;
+          const hy = renderer.horizonY();
+          const L = LE.SkyPic.layout(s, info.w, info.h, renderer.w, renderer.h, hy, renderer.screenFrame ? renderer.screenFrame.rects : null);
+          return LE.Widgets.pictureBox(L, renderer.w, renderer.h, c, hy);
+        },
+        picturePos: () => {
+          const s = LE.SkyPic.sanitize(cfg.sky);
+          return { x: s.x, y: s.y, zoom: s.zoom };
+        },
+        movePicture: (p) => LE.skyPicture && LE.skyPicture.set(Object.assign({}, cfg.sky, p)),
+      })
+    : null;
+  const keepPlace = (o, now) => (o && widgets && widgets.arranging ? Object.assign({}, o, now) : o);
+  window.leSetClock = (o) => skyClock && skyClock.set(keepPlace(o, widgets && widgets.p.clockPos()));
+  // the picture's place and zoom too, while it is being moved
+  if (window.leSetSky) {
+    const setSky = window.leSetSky;
+    window.leSetSky = (o) => setSky(widgets && widgets.arranging && widgets.p.pictureRect() ? keepPlace(o, widgets.p.picturePos()) : o);
+  }
+  window.leSetDash = (o) => setDash(keepPlace(o, widgets && (widgets.p.panelPos() || { x: null, y: null })));
+  window.leArrange = (a) => widgets && widgets.hostPointer(a);
+  // without the app, where they were moved to is kept in the browser
+  const keptLayout = !cfg.hosted && LE.Widgets ? LE.Widgets.load() : null;
+  if (keptLayout) {
+    if (keptLayout.clock && typeof keptLayout.clock.x === 'number') cfg.clock = Object.assign({}, cfg.clock, keptLayout.clock);
+    if (keptLayout.panel && typeof keptLayout.panel.x === 'number' && dashboard) {
+      dashboard.set(keptLayout.panel); // (not setDash: nothing to show yet)
+      overlay.apply();
+    }
+  }
+  window.__leWidgets = widgets; // for the test panel
+  /** The forecast for the dashboard: only with real weather, not a preview of made-up weather. */
+  function forecast(source) {
+    if (source !== 'live' && source !== 'recent' && source !== 'forecast') return null;
+    const now = Date.now();
+    return { hours: weather.hoursAhead(now, 8), days: weather.days(now, 3) };
+  }
+  /** The panel or the dashboard, as it shows now, with the weather as it is. */
+  function updatePanels(state = lastState, now = LE.clock.now()) {
+    if (!state) return;
+    const { rec, source } = weatherRecord();
+    const info = { locationName: location.name, status: statusText(), source, lat: location.lat };
+    overlay.update(now, state, rec, info);
+    if (dashboard) dashboard.update(now, state, rec, info, forecast(source), !paused && (!window.lePace || window.lePace === 'live'));
+  }
   const life = new LE.Life();
   const demo = new LE.Demo(); // a year in two minutes (src/services/demo.js)
   let renderer = null;
@@ -114,15 +200,38 @@
     const s = Math.min(1, Math.max(0.4, cfg.render.renderScale));
     const w = window.innerWidth * dpr * s;
     const h = window.innerHeight * dpr * s;
-    const fit = Math.min(1, Math.sqrt(cfg.render.maxPixels / Math.max(1, w * h)));
+    // only what is on a screen counts: a landscape screen beside a portrait one leaves part of the page on none, and
+    // nothing is drawn there (services/screens.js)
+    const seen = LE.Screens ? LE.Screens.seenShare(LE.Screens.now(), window.innerWidth, window.innerHeight) : 1;
+    const fit = Math.min(1, Math.sqrt(cfg.render.maxPixels / Math.max(1, w * h * Math.max(seen, 0.25))));
     return [Math.max(64, Math.round(w * fit)), Math.max(32, Math.round(h * fit))];
   }
+
+  // ---------------------------------------------------------------- the screens
+  /**
+   * The scene framed on the screens as they are now (services/screens.js): as always on alike screens in a row; on a
+   * landscape screen beside a portrait one, the main screen as it would look alone and the others going on from it.
+   */
+  function frameScreens() {
+    if (!LE.Screens || !renderer) return;
+    const f = LE.Screens.frame(LE.Screens.now(), window.innerWidth, window.innerHeight, cfg.render.horizonY);
+    renderer.setFrame(f);
+    env.headingShift = renderer.headingShift();
+  }
+  // Used by src/services/host.js: where the app says the screens are, in each state.js (they change when one is turned
+  // upright, added or taken away): everything laid out by screen is laid out again
+  window.leSetScreens = function (o) {
+    if (LE.Screens && LE.Screens.set(o)) onResize();
+  };
   let resizeTimer = 0;
   function onResize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       layoutVeil();
+      if (skyClock) skyClock.set(cfg.clock, true);
+      overlay.apply(); // a panel moved by hand stays on the page
       if (!renderer) return;
+      frameScreens();
       const [w, h] = targetSize();
       if (w !== renderer.w || h !== renderer.h) {
         showVeil(true);
@@ -151,15 +260,37 @@
     veil.querySelectorAll('.veil-title').forEach((n) => (n.textContent = 'Making the wallpaper live'));
   }
   // Lively "Span" puts one window across both monitors, so a single centred card would be cut
-  // in half by the bezel. When the window is that wide, show a copy of the card on each screen.
+  // in half by the bezel. When the window is that wide, show a copy of the card on each screen. On screens not alike
+  // (a landscape one beside a portrait one: services/screens.js) each copy goes in the middle of its own screen.
   function layoutVeil() {
-    const span = window.innerWidth / Math.max(1, window.innerHeight) > 2.5;
+    const L = LE.Screens ? LE.Screens.now() : [];
+    const alike = !LE.Screens || LE.Screens.alike(L);
+    const n = Math.min(4, L.length || 1);
+    const span = n > 1 && alike;
     veil.classList.toggle('span', span);
-    if (span && veil.querySelectorAll('.veil-inner').length < 2) {
+    veil.classList.toggle('screens', n > 1 && !alike);
+    veil.style.gridTemplateColumns = span ? `repeat(${n}, 1fr)` : '';
+    while (veil.querySelectorAll('.veil-inner').length < n) {
       const copy = veil.querySelector('.veil-inner').cloneNode(true);
-      copy.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+      copy.querySelectorAll('[id]').forEach((c) => c.removeAttribute('id'));
       veil.appendChild(copy);
     }
+    const still = veil.classList.contains('still');
+    veil.querySelectorAll('.veil-inner').forEach((card, i) => {
+      const s = !alike && n > 1 ? L[i] : null;
+      card.style.display = i < n ? '' : 'none';
+      if (!s) {
+        Object.assign(card.style, { position: '', left: '', top: '', transform: '', maxWidth: '' });
+        return;
+      }
+      Object.assign(card.style, {
+        position: 'absolute',
+        left: `${Math.round(s.left + s.width / 2)}px`,
+        top: `${Math.round(still ? s.bottom - s.height * 0.08 : s.top + s.height / 2)}px`,
+        transform: `translate(-50%, ${still ? '-100%' : '-50%'})`,
+        maxWidth: `${Math.round(s.width * 0.8)}px`,
+      });
+    });
   }
   layoutVeil();
   function setVeilText(text) {
@@ -195,6 +326,7 @@
   }
   function onRendererStatus(status, progress) {
     const pct = Math.round(progress * 100);
+    if (skyClock) skyClock.set(cfg.clock, true); // it shows once the scene is there, and goes while the land is baked again
     veil.querySelectorAll('.veil-bar i').forEach((n) => (n.style.width = `${pct}%`));
     if (status !== 'compiling' && compileTimer) {
       clearInterval(compileTimer);
@@ -293,20 +425,23 @@
     return now - lastFast < 3000 ? 0 : cfg.render.calmSceneMs;
   }
 
-  // Where the moon's disk may be drawn (Environment.setMoonView): the picture, and the info panel's place on it, which
-  // the disk keeps out from under. Looked at once a second, so a resize or the panel moving or growing is followed.
+  // Where the moon's disk may be drawn (Environment.setMoonView): the picture, and the places on it that the disk keeps
+  // out from under: the info panel or the dashboard, and the clock in the sky. Looked at once a second, so a resize or
+  // one of them moving or growing is followed.
   const panelEl = document.getElementById('panel');
   function updateMoonView() {
     if (!renderer || !renderer.w) return;
-    let keep = null;
-    if (cfg.ui.showPanel) {
-      const c = canvas.getBoundingClientRect();
-      const r = panelEl.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && c.width > 0 && c.height > 0) {
-        keep = { x0: (r.left - c.left) / c.width, y0: (r.top - c.top) / c.height, x1: (r.right - c.left) / c.width, y1: (r.bottom - c.top) / c.height };
+    const c = canvas.getBoundingClientRect();
+    const keep = [];
+    const add = (r) => {
+      if (r && r.width > 0 && r.height > 0 && c.width > 0 && c.height > 0) {
+        keep.push({ x0: (r.left - c.left) / c.width, y0: (r.top - c.top) / c.height, x1: (r.left + r.width - c.left) / c.width, y1: (r.top + r.height - c.top) / c.height });
       }
-    }
-    env.setMoonView(renderer.viewInfo(), keep);
+    };
+    if (overlay.shown()) add(panelEl.getBoundingClientRect());
+    if (dashboard) add(dashboard.rect());
+    if (skyClock) add(skyClock.rect());
+    env.setMoonView(renderer.viewInfo(), keep.length ? keep : null);
   }
 
   function stepLife(state) {
@@ -418,6 +553,7 @@
         life.setPastures(renderer.pastures);
         life.setGompa(renderer.gompa);
         life.setLedge(renderer.ledge);
+        life.setFlyingSite(renderer.flyingSite);
         if (cfg.testMode && cfg.lifeTest) life.seedForTest(state, view);
       }
       life.enabled = cfg.life !== false;
@@ -428,6 +564,8 @@
       life.shootingStars = cfg.shootingStars !== false;
       life.planes = cfg.planes !== false;
       life.animals = cfg.animals !== false;
+      life.paragliders = cfg.paragliders !== false;
+      life.gliderScale = cfg.gliderSize === 'real' ? 1 : 2; // larger than life, easier to see, or real size
       life.lights = cfg.lights !== false; // festival fireworks go with the village lights
       // the places on the tree where a bird of prey can sit: where each is now, in the scene's km, and which way is
       // out of the crown there
@@ -438,6 +576,7 @@
       life.perchCount = () => (renderer.fg ? renderer.fg.perchCount() : 0);
       life.perchOut = (i = 0) => (renderer.fg ? renderer.fg.perchOut(i) : null);
       life.traffic = demo.on ? 'busy' : cfg.traffic || 'normal'; // the demo shows a busy road, without touching the setting
+      life.airTraffic = cfg.air || 'normal';
       stepLife(state);
       if (d) for (const k of d.summons) life.summon(k);
     } else {
@@ -462,13 +601,13 @@
     }
     if (nowReal - lastPanel > 1000) {
       lastPanel = nowReal;
-      const { rec } = weatherRecord();
-      overlay.update(now, state, rec, { locationName: location.name, status: statusText() });
+      updatePanels(state, now);
+      if (skyClock) skyClock.setState(state);
       if (windTest) windTest.update(state, renderer.fg ? renderer.fg.treeWind.lean[0] : 0);
       if (cfg.debug) {
         debugEl.style.display = 'block';
         const a = state.astro;
-        const r = rec || {};
+        const r = weatherRecord().rec || {};
         const wind = (speed, dir) => (speed == null ? '—' : `${Math.round(speed)} km/h ${Math.round(dir ?? 0)}°`);
         const fetched = weather.data ? `${Math.round(weather.ageMs() / 60e3)} min ago` : 'not yet';
         debugEl.textContent =
@@ -539,8 +678,9 @@
   // visibility change could wake a wallpaper Lively has paused. While paused nothing is scheduled
   // for the GPU; a light timer keeps the panel's clock and weather current over the frozen frame.
   function updateIfPaused() {
+    if (skyClock && lastState) skyClock.setState(lastState);
     if (!lastState || !cfg.ui.showPanel || document.hidden) return;
-    overlay.update(LE.clock.now(), lastState, weatherRecord().rec, { locationName: location.name, status: statusText() });
+    updatePanels();
   }
   function applyPause() {
     const p = pausedByLively || pausedByVisibility;
@@ -617,6 +757,17 @@
     if (renderer.frameDone() && renderer.holdStep(lastState)) return planHold();
     holdRaf = requestAnimationFrame(holdBand);
   }
+  // A change to how the scene looks (the sky picture) shows at once: the pictures kept for the fades are old, and while
+  // held still one new picture is drawn now instead of within the minute
+  window.leRedrawSoon = function () {
+    if (!renderer) return;
+    renderer.forgetPictures();
+    if (paused && holdMs && !holdRaf) {
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(holdPicture, 150);
+    }
+  };
+
   // Used by src/services/host.js: hold still with a new picture every `ms` milliseconds while paused, or 0 for none
   window.leSetHold = function (ms) {
     if (ms === holdMs) return;
@@ -676,6 +827,7 @@
   // ---------------------------------------------------------------- Lively integration
   // Lively calls these globals. Dropdowns send an index, sliders a number, checkboxes a bool.
   const PANEL_POS = ['right-bottom', 'right-top', 'left-bottom', 'left-top'];
+  const CLOCK_STYLE = [{ style: 'sky' }, ...['magenta', 'cyan', 'lime', 'amber', 'red', 'ice'].map((neon) => ({ style: 'billboard', neon }))];
   const PANEL_SIZE = ['small', 'medium', 'large'];
   const TRAFFIC = ['light', 'normal', 'busy'];
   const FPS = [24, 30, 45, 60];
@@ -703,6 +855,15 @@
         break;
       case 'tempUnit':
         cfg.ui.tempUnit = val === 1 ? 'F' : 'C';
+        break;
+      case 'panelStyle': // Classic, or the neon weather dashboard
+        window.leSetDash({ style: val === 1 ? 'neon' : 'classic' });
+        break;
+      case 'dashAccent':
+        window.leSetDash({ accent: (LE.Dashboard && LE.Dashboard.ACCENT_NAMES[val]) || 'auto' });
+        break;
+      case 'arrange': // move the clock and the weather panel by dragging them
+        if (widgets) widgets.arrange(!!val);
         break;
       case 'fpsCap':
         cfg.render.fpsCap = FPS[val] || 30;
@@ -756,6 +917,9 @@
       case 'birds':
         cfg.birds = !!val;
         break;
+      case 'airTraffic': // how many airliners a day
+        cfg.air = TRAFFIC[val] || 'normal';
+        break;
       case 'traffic':
         cfg.traffic = TRAFFIC[val] || 'normal';
         break;
@@ -764,6 +928,9 @@
         break;
       case 'tree':
         cfg.render.tree = !!val;
+        break;
+      case 'rock': // the renderer sees the change and bakes the land again; the tree, flags and goats go with the rock
+        cfg.render.rock = !!val;
         break;
       case 'mist':
         cfg.mist = !!val;
@@ -786,6 +953,12 @@
       case 'planes':
         cfg.planes = !!val;
         break;
+      case 'paragliders':
+        cfg.paragliders = !!val;
+        break;
+      case 'paragliderSize': // 0: larger, easier to see; 1: real size
+        cfg.gliderSize = val === 1 ? 'real' : 'large';
+        break;
       case 'animals':
         cfg.animals = !!val;
         break;
@@ -794,6 +967,12 @@
         break;
       case 'rainbow':
         cfg.rainbow = !!val;
+        break;
+      case 'skyClock': // the clock in the sky, with its other settings as they are
+        if (skyClock) skyClock.set(Object.assign({}, cfg.clock, { on: !!val }));
+        break;
+      case 'clockStyle': // in the sky, or a neon billboard standing on the land (and its glow)
+        if (skyClock) skyClock.set(Object.assign({}, cfg.clock, CLOCK_STYLE[val] || CLOCK_STYLE[0]));
         break;
       case 'refreshWeather':
         weather.refreshNow();
@@ -822,10 +1001,13 @@
     renderer.onError = fatal; // shader errors surface once background compilation finishes
     renderer.init();
     renderer.life = life;
+    if (LE.skyPicture) LE.skyPicture.attach(renderer); // the sky picture again, after a graphics restart too
+    if (skyClock) skyClock.attach(renderer);
     lifeSeeded = false;
     governor = new LE.QualityGovernor(renderer, cfg.render.quality);
     const [w, h] = targetSize();
     renderer.resize(w, h);
+    frameScreens();
     window.__le = { renderer, env, weather, cfg, governor, sceneClock };
   }
 

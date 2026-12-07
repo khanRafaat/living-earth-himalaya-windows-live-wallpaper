@@ -37,10 +37,18 @@
       this.apply();
     }
 
+    /** Whether it is the panel on screen: the neon dashboard (dashboard.js) takes its place when chosen. */
+    shown() {
+      return !!this.cfg.ui.showPanel && !(this.cfg.dash && this.cfg.dash.style === 'neon');
+    }
+
     apply() {
       const ui = this.cfg.ui;
-      this.root.style.display = ui.showPanel ? '' : 'none';
-      this.root.className = 'panel pos-' + ui.panelPosition + ' size-' + (ui.panelSize || 'medium');
+      this.root.style.display = this.shown() ? '' : 'none';
+      if (this.onApply) this.onApply();
+      // in its corner, or where it was moved to (widgets.js): the same place as the neon dashboard's
+      if (LE.Dashboard) LE.Dashboard.placePanel(this.root, 'panel', ui, this.cfg.dash);
+      else this.root.className = 'panel pos-' + ui.panelPosition + ' size-' + (ui.panelSize || 'medium');
     }
 
     _time(d, withSeconds) {
@@ -60,7 +68,7 @@
     }
 
     update(now, state, weather, info) {
-      if (!this.cfg.ui.showPanel) return;
+      if (!this.shown()) return;
       const e = this.el;
       const a = state.astro || {};
       const t = this._time(now, true);
@@ -116,4 +124,7 @@
   }
 
   LE.Overlay = Overlay;
+  // the same icons for the neon dashboard
+  LE.weatherIcons = ICONS;
+  LE.weatherIcon = iconFor;
 })();

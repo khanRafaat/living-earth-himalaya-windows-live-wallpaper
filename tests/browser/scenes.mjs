@@ -487,32 +487,49 @@ if (want('motion')) {
       Math.max(0, ...a.birds.map((x) => { const y = b.birds.find((z) => z.id === x.id); return y ? Math.hypot(y.pos[0] - x.pos[0], y.pos[1] - x.pos[1], y.pos[2] - x.pos[2]) / 0.0158 : 0; }));
     const kept = (a, b) => (a.leaves.length ? a.leaves.filter((k) => b.leaves.includes(k)).length / a.leaves.length : 1);
 
-    const before = await say(look);
+    // Every frame the scene clock counts, logged in the page: how long since the last, the usual gap then, and how far
+    // it moved the scene on (ms). Frames come 1 to 2 s apart on SwiftShader, and when the PC is busy more than one can
+    // pass between two looks from here, so the rules are checked frame by frame (2026-12-07: checks of the scene time
+    // between two looks failed now and then with the PC busy, frames 1.3 to 2.1 s apart)
+    await say(`(() => { const c = __le.sceneClock; const tick = c.tick.bind(c); window.__ticks = [];
+      c.tick = (now) => { const gap = now - c._at, usual = c._usual, t0 = c.t; const t = tick(now); __ticks.push({ gap, usual, step: (t - t0) * 1000 }); return t; }; })()`);
+    const ticks = () => say(`__ticks.splice(0)`);
+    const list = (ts) => ts.map((t) => (t.step / 1000).toFixed(2)).join(', ');
+
+    // each step and its look in one call in the page: a call from here waits behind frames, and on a busy PC frames
+    // slipped in between a look and the pause, or between the first frame after it and the look
     const busyBefore = await say(`__le.renderer.gpuBusyMs`);
+    const before = await say(`(() => { const s = ${look}; __ticks.splice(0); livelyWallpaperPlaybackChanged({ IsPaused: true }); return s; })()`);
     check(before.leaves.length > 0 && before.birds.length > 0, `leaves (${before.leaves.length}) and birds (${before.birds.length}) to watch`);
-    await say(`livelyWallpaperPlaybackChanged({ IsPaused: true })`);
     await sleep(6000);
-    await say(`(livelyWallpaperPlaybackChanged({ IsPaused: false }), T.frames(1))`);
-    const after = await say(look);
+    const paused = await ticks();
+    const after = await say(`(async () => { livelyWallpaperPlaybackChanged({ IsPaused: false }); await T.frames(1); return ${look}; })()`);
+    const resumed = await ticks();
     const away = (after.real - before.real) / 1000;
-    check(after.time - before.time < 1.5, `a ${away.toFixed(1)} s pause moved the scene on ${(after.time - before.time).toFixed(2)} s`);
-    check(kept(before, after) >= 0.5, `the falling leaves went on: ${Math.round(kept(before, after) * 100)}% of them still falling`);
-    check(moved(before, after) < 1.5, `the birds went on from where they were (${moved(before, after).toFixed(2)} s of flight)`);
+    const s1 = after.time - before.time;
+    check(paused.length <= 1, `no frames while paused: ${paused.length} in 6 s`);
+    check(resumed.length > 0 && resumed.every((t) => t.gap < 4500), `a ${away.toFixed(1)} s pause was not counted: the frames after it moved the scene on ${list(resumed)} s, each a usual frame's way (gaps ${resumed.map((t) => (t.gap / 1000).toFixed(1)).join(', ')} s)`);
+    check(kept(before, after) >= (s1 < 1.5 ? 0.5 : 0.2), `the falling leaves went on: ${Math.round(kept(before, after) * 100)}% of them still falling after ${s1.toFixed(1)} s of the scene`);
+    check(moved(before, after) < s1 + 0.5, `the birds went on from where they were (${moved(before, after).toFixed(2)} s of flight in ${s1.toFixed(2)} s of the scene)`);
     // the pause once counted as one long frame on the GPU, and the frames after it were spaced that far apart
     await say(`T.frames(2)`);
     const busyAfter = await say(`__le.renderer.gpuBusyMs`);
     check(busyAfter < busyBefore * 1.5 + 50, `frames come as often after the pause: ${busyBefore.toFixed(0)} ms a frame on the GPU before, ${busyAfter.toFixed(0)} after`);
 
     await say(`T.frames(2)`);
-    const usual = await say(`__le.sceneClock._usual`);
-    const late0 = await say(`(() => { const s = ${look}; const t = performance.now(); while (performance.now() - t < 5000); return s; })()`);
-    await say(`T.frames(1)`);
-    const late1 = await say(look);
-    const gap = (late1.real - late0.real) / 1000;
-    check(late1.time - late0.time < gap - 2, `a frame ${gap.toFixed(1)} s late moved the scene on ${(late1.time - late0.time).toFixed(2)} s (frames usually ${usual.toFixed(0)} ms apart)`);
-    check(moved(late0, late1) < gap - 2, `and the birds ${moved(late0, late1).toFixed(2)} s, not the whole gap`);
-    // in those seconds of strong wind some land or blow out of view (46% stayed on SwiftShader); before, none at all
-    check(kept(late0, late1) >= 0.2, `the falling leaves were not cleared: ${Math.round(kept(late0, late1) * 100)}% still falling after ${(late1.time - late0.time).toFixed(1)} s of wind`);
+    // a frame 5 s late: it moves the scene on at most SceneClock.LATE (2.5) usual frames (clock.js), and the rest of the
+    // gap is a hitch. Looked at right after a frame, then right after the late one, in one call
+    const [late0, late1] = await say(`(async () => { await T.frames(1); const s = ${look}; __ticks.splice(0);
+      const t = performance.now(); while (performance.now() - t < 5000); await T.frames(1); return [s, ${look}]; })()`);
+    const lt = await ticks();
+    const late = lt.reduce((a, t) => (t.gap > a.gap ? t : a), { gap: 0, usual: 0, step: 0 });
+    const cap = Math.max(200, 2.5 * late.usual);
+    check(late.gap > 4500 && late.step <= cap + 1 && late.step < late.gap - 1000, `a frame ${(late.gap / 1000).toFixed(1)} s late moved the scene on ${(late.step / 1000).toFixed(2)} s: 2.5 usual frames of ${late.usual.toFixed(0)} ms at most`);
+    const s2 = late1.time - late0.time;
+    check(moved(late0, late1) < s2 + 0.5, `and the birds ${moved(late0, late1).toFixed(2)} s, as far as the scene (${s2.toFixed(2)} s in ${lt.length} frame(s)), not the whole gap`);
+    // in those seconds of strong wind (40 km/h) many land or blow out of view (46%, 41%, 31%, 23% and 14% stayed on
+    // SwiftShader, the more seconds the fewer); before, none at all
+    check(kept(late0, late1) >= 0.05, `the falling leaves were not cleared: ${Math.round(kept(late0, late1) * 100)}% still falling after ${s2.toFixed(1)} s of wind`);
     noErrors(page);
   } finally {
     await page.close();

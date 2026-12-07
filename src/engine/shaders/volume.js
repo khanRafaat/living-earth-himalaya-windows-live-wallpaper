@@ -325,6 +325,11 @@ float bannerLit(vec3 p, vec4 A, vec3 toL) {
 void main() {
   ivec2 vc = ivec2(gl_FragCoord.xy);
   vec2 fcf = (vec2(vc) + 0.5) * (uRes / uVolRes);
+  // on no screen, nor near one (the scene samples these between texels): no cloud
+  if (unseen(fcf, 3.0 * uRes.x / uVolRes.x)) {
+    o = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
   ivec2 fci = ivec2(fcf);
   float t = texelFetch(uG0, fci, 0).z;
   vec3 rd = cameraRay(fcf);

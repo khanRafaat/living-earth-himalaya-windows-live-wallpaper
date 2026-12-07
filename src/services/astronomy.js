@@ -292,7 +292,20 @@
     return 'day';
   }
 
+  // Annual meteor showers: peak (month, day and its fraction, local), ZHR, radiant RA/Dec (deg), half-width (days). The
+  // scene's meteors (life.js) and the dashboard's "what's next" (dashboard.js) both read it.
+  const SHOWERS = [
+    { name: 'Quadrantids', m: 1, d: 3.6, zhr: 110, ra: 230, dec: 49, w: 0.6 },
+    { name: 'Lyrids', m: 4, d: 22.5, zhr: 18, ra: 271, dec: 34, w: 1.0 },
+    { name: 'Eta Aquariids', m: 5, d: 6, zhr: 50, ra: 338, dec: -1, w: 3.0 },
+    { name: 'Perseids', m: 8, d: 12.6, zhr: 100, ra: 48, dec: 58, w: 2.0 },
+    { name: 'Orionids', m: 10, d: 21.5, zhr: 20, ra: 95, dec: 16, w: 2.5 },
+    { name: 'Leonids', m: 11, d: 17.6, zhr: 15, ra: 152, dec: 22, w: 1.5 },
+    { name: 'Geminids', m: 12, d: 14.2, zhr: 150, ra: 112, dec: 33, w: 1.2 },
+  ];
+
   LE.astronomy = {
+    SHOWERS,
     stillFor,
     sunPosition,
     moonPosition,

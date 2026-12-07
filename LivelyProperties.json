@@ -31,6 +31,23 @@
     "text": "Temperature unit",
     "items": ["Celsius", "Fahrenheit"]
   },
+  "panelStyle": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Weather panel style",
+    "items": ["Classic panel", "Neon weather dashboard"]
+  },
+  "arrange": {
+    "type": "checkbox",
+    "value": false,
+    "text": "Move the clock and weather: drag them, then untick"
+  },
+  "dashAccent": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Dashboard glow colour",
+    "items": ["Follows the time of day", "Cyan", "Magenta", "Lime", "Amber", "Ice"]
+  },
   "fpsCap": {
     "type": "dropdown",
     "value": 1,
@@ -104,6 +121,11 @@
     "value": true,
     "text": "The tree on the rock"
   },
+  "rock": {
+    "type": "checkbox",
+    "value": true,
+    "text": "The rock at the left (off also takes the tree, flags and goats; shapes the mountains again)"
+  },
   "stars": {
     "type": "checkbox",
     "value": true,
@@ -118,6 +140,28 @@
     "type": "checkbox",
     "value": true,
     "text": "Rainbow after rain"
+  },
+  "skyClock": {
+    "type": "checkbox",
+    "value": false,
+    "text": "Clock in the sky, with seconds, behind the peaks"
+  },
+  "clockStyle": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "The clock's look",
+    "items": ["In the sky, behind the peaks", "Neon billboard, magenta", "Neon billboard, cyan", "Neon billboard, lime", "Neon billboard, amber", "Neon billboard, red", "Neon billboard, ice"]
+  },
+  "paragliders": {
+    "type": "checkbox",
+    "value": true,
+    "text": "Paragliders"
+  },
+  "paragliderSize": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Paraglider size",
+    "items": ["Larger, easier to see", "Real size"]
   },
   "animals": {
     "type": "checkbox",
@@ -169,6 +213,12 @@
     "value": 1,
     "text": "How much traffic",
     "items": ["Light", "Normal", "Busy"]
+  },
+  "airTraffic": {
+    "type": "dropdown",
+    "value": 1,
+    "text": "Air traffic: airliners in 24 hours",
+    "items": ["Light: about 30 a day", "Normal: about 120 a day", "Busy: about 300 a day"]
   },
   "weatherMode": {
     "type": "dropdown",

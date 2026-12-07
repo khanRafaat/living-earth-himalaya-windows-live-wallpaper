@@ -19,6 +19,7 @@
 
   S.ledge = `
 uniform vec4 uTreeSite; // where the tree stands: x, y, z in metres from the eye; w = radius of its level patch
+uniform float uNoRock; // 1 = the rock is turned off (the setting 'rock'): the land below it shows instead. 0 when not set
 const float LEDGE_T_KM = 0.4;
 const float HILL_TIP = 2.6; // how far past the tree the point of rock reaches (m)
 
@@ -145,6 +146,7 @@ float grassTone(float blade) {
 
 // First hit with the rock along rd, as a distance in km, or -1
 float ledgeMarch(vec3 rd) {
+  if (uNoRock > 0.5) return -1.0;
   float hz = length(rd.xz);
   if (rd.y / max(hz, 1e-4) > -0.045) return -1.0; // the rock never comes this high in the view
   vec2 a = normalize(uTreeSite.xz);
@@ -167,6 +169,7 @@ float ledgeMarch(vec3 rd) {
 
 // For shadow rays: a height that leaves a point at km position pKm as far above it as it is from the rock
 float ledgeHeightKm(vec3 pKm) {
+  if (uNoRock > 0.5) return -1e3;
   vec3 p = (pKm - uCamPos) * 1000.0;
   if (dot(p.xz, p.xz) > 60.0 * 60.0) return -1e3;
   return pKm.y - hillBroad(p) * 0.001;

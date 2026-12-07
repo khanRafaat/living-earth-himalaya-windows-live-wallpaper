@@ -131,6 +131,46 @@ vec4 gradeColor(vec3 col, vec2 fc) {
   return vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 
+// gradeColor's tone curve, one channel: ACES by day, 1 - exp(-1.4 x) by night, blended by n
+float toneCurve(float x, float n) {
+  float day = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+  return mix(day, 1.0 - exp(-1.4 * x), n);
+}
+float toneSlope(float x, float n) {
+  float num = x * (2.51 * x + 0.03);
+  float den = x * (2.43 * x + 0.59) + 0.14;
+  float day = ((5.02 * x + 0.03) * den - num * (4.86 * x + 0.59)) / (den * den);
+  return mix(day, 1.4 * exp(-1.4 * x), n);
+}
+float toneInverse(float v, float n) {
+  float a = 2.51 - 2.43 * v;
+  float b = 0.03 - 0.59 * v;
+  float day = (-b + sqrt(b * b + 0.56 * v * a)) / (2.0 * a);
+  float night = -log(1.0 - v) / 1.4;
+  float x = mix(day, night, n);
+  if (n > 0.001 && n < 0.999) {
+    // between day and night the blend has no closed form: two Newton steps from there
+    for (int i = 0; i < 2; i++) x = max(x - (toneCurve(x, n) - v) / max(toneSlope(x, n), 1e-4), 0.0);
+  }
+  return x;
+}
+
+// the light a picture's colour was graded from (gradeColor backwards; its dither stays in, a fraction of a step).
+// Used by the fade in rain or snow (sprites.js fadeRain) and by a sky picture shown as it is (shadeSky)
+vec3 ungrade(vec3 c) {
+  c /= max(uFade, 1e-3);
+  float l2 = dot(c, vec3(0.299, 0.587, 0.114));
+  c = l2 + (c - l2) / 1.05;
+  c = pow(clamp(c, 0.0, 0.996), vec3(2.2));
+  vec3 y = vec3(toneInverse(c.r, uNight), toneInverse(c.g, uNight), toneInverse(c.b, uNight));
+  // and the night's bluer vision: y = mix(z, lum(z) * k, a)
+  float a = uNight * 0.5;
+  vec3 k = vec3(0.6, 0.74, 1.0) * 1.15;
+  vec3 L = vec3(0.2126, 0.7152, 0.0722);
+  float lumZ = dot(y, L) / (1.0 - a + a * dot(k, L));
+  return (y - a * lumZ * k) / (1.0 - a);
+}
+
 // rain and snow in front, then gradeColor (fc: screen pixel)
 vec4 finishColor(vec3 col, vec2 fc) {
   return gradeColor(precipitation(col, fc), fc);
@@ -307,10 +347,85 @@ vec3 cirrusLayer(vec3 sky, vec3 rd) {
   return mix(sky, lightC, a);
 }
 
+// ---------------- the sky picture (skypic.js) ----------------
+uniform sampler2D uPic; // premultiplied, with mipmaps; flipped so v = 0 is its bottom
+uniform vec4 uPicMap;   // uv = (p - zw) * xy, p the screen pixel within its tile
+uniform vec4 uPicTile;  // the tile's width (px), flags (1 mirrored, 2 cut at its edges), mip level, fade-in height (radians)
+uniform vec4 uPicMaps[4]; // width 0: on screens not alike, a uPicMap for each of uScreens (skypic.js layout)
+uniform vec4 uPicAdj;   // brightness (a factor on its light), contrast, saturation, warmth
+uniform vec4 uPicMode;  // strength (0 = none), light (0 the sky's, 1 its own), blend (0 normal, 1 glow, 2 tint), show (0 always, 1 day, 2 night)
+uniform float uPicMean; // its average brightness, linear
+// The sky with your picture in it. It comes before the sun, the moon, the stars, the cirrus and the clouds, which stay in
+// front of it as they would of the sky; the mountains hide it, being drawn in place of the sky. Left out of the
+// exposure's metering, so the camera keeps judging the light by the scene. What of it is solid (blend Normal) hides the
+// stars behind it, as a cloud would: on the first renders they shone through a planet.
+float gPicCover = 0.0;
+vec3 skyPicture(vec3 sky, vec3 rd) {
+  gPicCover = 0.0;
+  if (uPicMode.x <= 0.0 || uMeter == 1) return sky;
+  const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+  float strength = uPicMode.x;
+  float dayK = smoothstep(-0.12, 0.04, uSunDir.y);
+  if (uPicMode.w > 1.5) strength *= 1.0 - dayK;
+  else if (uPicMode.w > 0.5) strength *= dayK;
+  // where it lies on the screen: the angle across and the tangent of the elevation are linear there (cameraRay)
+  float elev = rd.y / max(length(rd.xz), 1e-4);
+  strength *= smoothstep(0.0, max(uPicTile.w, 0.004), atan(elev)); // fades in above the mountains, where the haze is
+  if (strength <= 0.0) return sky;
+  float pa = pixelAngle();
+  vec2 p = vec2(atan(rd.x, rd.z) / pa + 0.5 * uRes.x, elev / pa + uHorizonY * uRes.y);
+  vec4 map = uPicMap;
+  if (uPicTile.x > 0.5) p.x = mod(p.x, uPicTile.x);
+  else {
+    // on each screen as its own: the one this pixel is on
+    float fx = p.x / uRes.x;
+    for (int i = 0; i < 4; i++) {
+      if (i >= uScreenN) break;
+      if (fx >= uScreens[i].x && fx < uScreens[i].z) {
+        map = uPicMaps[i];
+        break;
+      }
+    }
+  }
+  vec2 uv = (p - map.zw) * map.xy;
+  if (uPicTile.y > 1.5) {
+    vec2 inside = min(uv, 1.0 - uv) / map.xy; // pixels in from its edges
+    strength *= clamp(min(inside.x, inside.y) + 0.5, 0.0, 1.0);
+    if (strength <= 0.0) return sky;
+  }
+  if (mod(uPicTile.y, 2.0) > 0.5) uv.x = 1.0 - uv.x;
+  vec4 t = textureLod(uPic, clamp(uv, 0.0, 1.0), uPicTile.z);
+  if (t.a < 0.002) return sky;
+  vec3 c = t.rgb / t.a;
+  // the adjustments, on the picture as it looks
+  c = clamp((c - 0.5) * uPicAdj.y + 0.5, 0.0, 1.0);
+  c = clamp(mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, uPicAdj.z), 0.0, 1.0);
+  c = clamp(c * vec3(1.0 + 0.12 * uPicAdj.w, 1.0 + 0.02 * uPicAdj.w, 1.0 - 0.12 * uPicAdj.w), 0.0, 1.0);
+  vec3 light;
+  if (uPicMode.y > 0.5) {
+    // as it is: the light that the exposure and the grade turn back into its own colours
+    float expo = texelFetch(uAdapt, ivec2(0), 0).r * (1.0 + uNight * (0.3 + 1.1 * uOvercast));
+    light = ungrade(c) / max(expo, 1e-6);
+  } else {
+    // in the sky's light: on average as bright as the sky where it is, in the colour of the sunlight (golden when
+    // the sun is low); at night as dim as the night sky, and the grade makes it as blue as the rest
+    vec3 warm = transmittance(uCamPos.y, max(uSunDir.y, 0.02));
+    warm /= max(dot(warm, LUM), 1e-4);
+    light = pow(c, vec3(2.2)) / uPicMean * dot(sky, LUM) * mix(vec3(1.0), warm, 0.85 * dayK);
+  }
+  light *= uPicAdj.x;
+  float a = strength * t.a;
+  if (uPicMode.z > 1.5) return mix(sky, (light + 1e-6) / (dot(light, LUM) + 1e-6) * dot(sky, LUM), a); // its colours only
+  if (uPicMode.z > 0.5) return sky + light * a; // added light
+  gPicCover = a;
+  return mix(sky, light, a);
+}
+
 vec3 shadeSky(vec3 rd) {
   vec3 sky = skyLUT(rd);
   float lum = dot(sky, vec3(0.2126, 0.7152, 0.0722));
   sky = mix(sky, vec3(lum) * vec3(0.93, 0.96, 1.0), uOvercast * 0.95);
+  sky = skyPicture(sky, rd);
   float cs = dot(rd, uSunDir);
   vec3 Tc = transmittance(uCamPos.y, uSunDir.y);
   float vis = (1.0 - 0.9 * uOvercast) * uSunVis;
@@ -325,7 +440,7 @@ vec3 shadeSky(vec3 rd) {
   // the wide glow shrinks as the sun gets low, where the raised exposure would blow it up into a white ball
   if (cs > 0.0) sky += uSunE * Tc * (pow(cs, 2500.0) * 1.6 + pow(cs, 300.0) * mix(0.09, 0.03, 1.0 - smoothstep(0.2, 0.55, uSunDir.y))) * vis;
   if (uMoonVis > 0.0) sky += moonDisk(rd) * (1.0 - 0.9 * uOvercast) * uMoonVis;
-  if (uStarVis > 0.002) sky += starField(rd) * uStarVis * transmittance(uCamPos.y, max(rd.y, 0.02));
+  if (uStarVis > 0.002) sky += starField(rd) * uStarVis * (1.0 - gPicCover) * transmittance(uCamPos.y, max(rd.y, 0.02));
   return cirrusLayer(sky, rd);
 }
 
@@ -758,6 +873,16 @@ vec3 swayEdge(vec3 col, ivec2 ic, vec3 rd, vec4 g0) {
 
 void main() {
   vec2 fc = (floor(gl_FragCoord.xy) + 0.5) * uOutScale;
+  if (unseen(fc, 1.0)) {
+    // on no screen: black. The exposure's meter looks at the main screen there instead, so only what is seen counts
+    if (uMeter == 0) {
+      if (uGrassOnly == 1) discard;
+      fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      return;
+    }
+    vec4 r = uScreens[0] * uRes.xyxy;
+    fc = clamp(fc, r.xy + 0.5, r.zw - 0.5);
+  }
   ivec2 ic = ivec2(fc);
   vec3 rd = cameraRay(fc);
   vec4 g0 = texelFetch(uG0, ic, 0);

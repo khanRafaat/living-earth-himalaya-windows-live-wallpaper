@@ -21,7 +21,7 @@ You do not need Lively, Wallpaper Engine, Steam, an installer, admin rights or a
 
 ## Download and set your wallpaper
 
-### **[Download LivingEarthHimalaya-2.9.2.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v2.9.2/LivingEarthHimalaya-2.9.2.exe)**
+### **[Download LivingEarthHimalaya-3.0.0.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.0.0/LivingEarthHimalaya-3.0.0.exe)**
 
 About 2.4 MB. For Windows 11 version 24H2 or later.
 
@@ -43,7 +43,8 @@ The mountains now sit behind your desktop icons like a normal wallpaper, with a 
 | Pause it | Right-click the tray icon and choose **Pause (keep the current picture)**. |
 | See a whole year in two minutes | Right-click the tray icon and choose **Play the demo: a year in two minutes** (or click **Watch the demo** in the settings window). Every month plays in turn, with its weather and what goes on then. Choose it again to go back to the real time and weather. Good for showing it to someone or filming it. |
 | See the version and who made it | Right-click the tray icon and choose **About Living Earth Himalaya**. |
-| Get a new version | Nothing to do: it updates itself (see **Update automatically** below). To look right away, right-click the tray icon and choose **Check for updates**. Copies from 2.2.1 and before can't update themselves: download the newest version once. |
+| Get a new version | Nothing to do: it updates itself (see **Update automatically** below). To look right away, click **Check for updates** in the settings window, or right-click the tray icon and choose it there: a new version is downloaded, checked and put in at once, and the settings window opens again on it. Copies from 2.2.1 and before can't update themselves: download the newest version once. |
+| Move the clock, the weather and the sky picture | Right-click the tray icon and choose **Arrange the clock, weather and sky picture...** (or click **Arrange on the desktop...** in the Sky picture, clock and weather window). Your windows step aside, and you drag each one where you want it on the desktop; the mouse wheel zooms the sky picture. They snap to the edges and middles of each screen, and never straddle two. **Put them back** returns them to where they were at first; **Done** or Enter keeps them, Esc too. |
 | Go back to your normal wallpaper | Right-click the tray icon and choose **Exit (back to the normal wallpaper)**. |
 | Remove it | Turn off **Start with Windows** in the tray menu and exit. Then delete the exe and the folder `%LOCALAPPDATA%\LivingEarth`. |
 
@@ -51,8 +52,11 @@ The mountains now sit behind your desktop icons like a normal wallpaper, with a 
 |---|---|
 | Location | Found automatically, or choose a place by name or by latitude and longitude. It sets the sun, moon and weather. |
 | Wallpaper mode | **Animate while you look at the desktop** is the lightest. **Animate unless a window is maximized or full screen** moves more often. **Paused** keeps a still picture. When it doesn't animate, the picture holds still on every screen, so your apps have the graphics chip to themselves. The light is redrawn once a minute, a little at a time, and the scene moves on with the real sky when you come back. |
-| In the scene | Turn each part on or off: the road and its traffic (light, normal or busy), the tree on the rock, flying leaves, birds, shooting stars, aircraft, rainbows, prayer flags, grazing animals, village lights, forest mist, clouds on the peaks, village smoke and burning fields. Changing the road shapes the mountains again, which takes a few minutes. |
-| Clock and weather panel | Show it or hide it, and choose its corner and size. |
+| In the scene | Turn each part on or off: the road and its traffic (light, normal or busy), the rock at the left (the tree, the prayer flags and the goats stand on it, so they go with it), the tree on the rock, flying leaves, birds, shooting stars, aircraft and how busy the air is (light, normal or busy: about 30, 120 or 300 flights over in 24 hours, fewer from 23:30 to 05:00), rainbows, prayer flags, grazing animals, paragliders (drawn **larger**, about twice life size so you can see them, or at their **real size**), village lights, forest mist, clouds on the peaks, village smoke and burning fields. Turning the road or the rock on or off shapes the mountains again, which takes a few minutes. |
+| Clock and weather panel | Show it or hide it, and choose its corner and size. With two screens of different shapes, the corners are the corners of the screens. **Sky picture, clock and weather...** opens a window with three tabs (below); what you change there shows on the wallpaper at once, and while you hold a slider the window turns see-through so you can see the wallpaper behind it. **Undo changes** goes back to how things were when it opened. |
+| Sky picture | Choose a picture of your own (PNG, JPG, BMP or GIF) to show in the sky, behind the peaks, the clouds, the sun and the moon: with **Choose a picture...**, a click on the preview, or by dropping it on the window from Explorer. **Fill the sky**, show **all of it, inside the sky**, or **stretch to the sky**; **the same on each screen** or **one picture across them**; move it, zoom it and mirror it. Its **opacity**: how much picture and how much real sky; **Normal**, **Glow** (adds light, for space or aurora pictures) or **Tint** (only its colours); always, only by day or only by night. **In the sky's light** (it dims at night and warms at sunset, as if it were in the sky) or **as the picture is**. Brightness, contrast, saturation, warmth, softness and how much it fades near the mountains, with **Reset adjustments**. The picture is kept in `%LOCALAPPDATA%\LivingEarth\sky`. |
+| Clock in the sky | A digital clock to the second, standing in the sky behind the peaks, its colour following the light: white by day, warm at sunset, a soft glow at night. Or as a **neon billboard** standing on the land, on three posts, in magenta, cyan, lime, amber, red, ice or any colour you choose (**Choose...** beside **Billboard glow**), lighting the ground round it after dusk; in mist, fog or rain its light spreads into a soft halo, and on wet ground at night its face shines back from the ground below it. You choose which end of it is further off. 12 or 24 hours, the seconds, the date, its size, weight and colour. Behind the peaks it is behind the clouds too: they drift across it, and it shows faintly through even a full deck. It keeps time while the scene holds still behind your windows, and costs the graphics chip next to nothing. |
+| Weather panel | The **classic panel**, or a **neon weather dashboard** in the style of a TV weather report: the weather now, a line or two of what comes next ("Rain likely from about 3 PM", "Drier from about 5 PM", "Sunset in 1 h 12 min · golden light from 4:52 PM", "Geminids peak tonight"), the next 8 hours as a glowing temperature line, three days ahead, sunrise, sunset and the moon, in cyan, magenta, lime, amber, ice, or a colour that follows the time of day. |
 | Weather from | **Open-Meteo** (free, no key) or **WeatherAPI.com**. WeatherAPI.com needs a free key of your own from [weatherapi.com](https://www.weatherapi.com/); paste it in the box beside it. It then gives the weather at the ground (temperature, humidity, wind, rain, visibility, the sky in its own words such as "Smoky haze", and how much cloud) and the air quality: dirty air lies as grey-brown smog in the valleys, and the panel says how the air is. Open-Meteo still gives the height of the clouds and the winds up high. The key stays on your PC, encrypted for your Windows account. |
 | Quality | **Auto** adjusts to your graphics. **Eco** is the lightest, then **Balanced** and **High**. **Ultra** is for powerful graphics only. |
 | Draw with | **Automatic** looks at your PC: a graphics card draws at full speed; graphics built into the processor (such as Intel UHD) get at most a quarter of the chip's time, so the desktop and your apps stay smooth; with no graphics chip, the processor draws. **Graphics chip (GPU)** always uses the graphics chip, with up to half its time. **Processor (CPU)** leaves the graphics chip free: the picture is softer, the clouds change more slowly, it uses at most a quarter of the processor, and the first picture takes longer after each start. |
@@ -91,7 +95,10 @@ Lively offers more settings. Right-click the wallpaper and choose **Customise**:
 | Landscape variation | A different mountain range (1 is the tuned default). |
 | Cloud and mist speed | **1 = the real wind speed** (default). Higher values are a time-lapse. |
 | Wind in the trees | **1 = natural** (default), up to 3 for stronger, 0 for off. |
-| Wildlife and village life | Birds, smoke, village lights, shooting stars and satellites. Untick for a quieter scene, or turn each one off on its own below it, with the tree, flying leaves, forest mist, burning fields, aircraft, rainbows, prayer flags and grazing animals. |
+| Wildlife and village life | Birds, smoke, village lights, shooting stars and satellites. Untick for a quieter scene, or turn each one off on its own below it, with the rock, the tree, flying leaves, forest mist, burning fields, aircraft and how busy the air is, rainbows, prayer flags, grazing animals and paragliders (larger or real size). |
+| Clock in the sky / its look | A clock to the second in the sky behind the peaks, or as a neon billboard on the land in one of six colours. |
+| Weather panel style / dashboard glow colour | The classic panel, or the neon weather dashboard in a colour of your choice or one that follows the time of day. |
+| Move the clock and weather | Tick it, drag the clock and the weather panel where you want them, then untick it. Your own picture in the sky is in the Windows app only. |
 | Road and traffic / how much | The mountain road with buses, jeeps and motorcycles, light, normal or busy. Changing it shapes the mountains again, which takes a few minutes. |
 | Weather | **Live** normally. The *Preview* options show rain, fog, storms and so on when you want them, and the panel labels them as previews. |
 | Demo: 24-hour time-lapse | Plays a full day in two minutes. Turn it off for real time. |
@@ -108,6 +115,8 @@ All versions are listed on the [releases page](https://github.com/khanRafaat/liv
 
 In Windows **Display settings**, choose **Extend these displays**, put the monitors in the same order as on your desk, line up their top edges, and give both the same scale. The app then spans both screens by itself, and turns the view a little so that the gap between the monitors falls on a low ridge instead of the middle of a great peak.
 
+**A landscape monitor beside a portrait one** (one turned upright) works too, and so do two monitors of different sizes. The view is framed on your main landscape screen, which looks as it would on its own: the horizon, the great peak in the middle, the rock and the tree at the left, the road along its bottom clear of the taskbar. The other screen carries on the same view, so an upright one shows more sky above and more of the valley below. Nothing is drawn where there is no screen, the weather panel goes into a corner of a screen, and the clock and whatever you arrange stay on a screen.
+
 While you work in an app, both screens hold still, so the app keeps the graphics chip. Once a minute the light is redrawn, a little at a time, so the sky stays true to the hour. The scene moves again when you click the desktop or minimize your apps.
 
 ## System requirements
@@ -117,7 +126,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 | **Windows** | Windows 11 version 24H2 or later for the app. Windows 10 and older Windows 11 through [Lively](#option-2-lively-wallpaper-for-windows-10-and-older-windows-11). |
 | **Other software** | None to install. The app uses Microsoft Edge, which comes with Windows 11. |
 | **Graphics** | Any graphics chip with WebGL 2. A dedicated graphics card is not needed. If the PC has both, the wallpaper asks for the dedicated one. Without one, **Draw with: Processor** draws on the processor instead. |
-| **Screens** | One or two. Designed for 1920 × 1080 each (3840 × 1080 together). Other sizes adapt. |
+| **Screens** | One or two. Designed for 1920 × 1080 each (3840 × 1080 together). Other sizes adapt, and so does a landscape screen beside a portrait one. |
 | **Internet** | Optional. Used for live weather and finding your location. Without it, the wallpaper uses the last saved forecast. |
 
 **Tested on:** Windows 11, Intel Core i3-12100, Intel UHD Graphics 730 (integrated), 16 GB of memory, two 1920 × 1080 monitors. Weaker graphics chips have not been tested. If yours struggles, set Quality to **Eco**.
@@ -143,6 +152,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
   - Hill villages have terraced fields, with wood smoke at breakfast and dinner time and lights that come on one by one at dusk, and go off and on again through the night.
   - Shooting stars follow the real meteor-shower calendar, and satellites glide across the sky in twilight.
   - Airliners cross high above the peaks every 5 to 15 minutes (fewer in the small hours), some across the picture and some up or down it, and they keep flying while the picture holds still as you work. Some leave a short stub of a trail and some a long, spreading line, at random (long ones more often when there is high cloud), and the trails drift with the real wind at that height. A helicopter makes its way along the valley every 15 to 40 minutes on a fair day, also while the picture holds still.
+  - On a good flying day, from about 10:00 to 16:30 with no rain, fog, low cloud or strong wind, paragliders fly from an open slope in view, as they do from the Himalayan foothills. One lays out its wing on the takeoff, pulls it up over its head and runs off the slope; they circle up together in thermals, soar the slope when the wind blows onto it, glide on, and after 10 to 40 minutes come down in turns over a field lower down and land in it (where no field is in view, they fly off down the valley). Each wing is drawn in 3D, about twice life size so a wing 2 km off is more than a speck (or at its real size, if you choose), foreshortening as it turns and banks, lit by the sun, glowing in its colours when you see it from below, and hidden by the hills it passes behind. Some are tandems. They keep flying while the picture holds still as you work.
   - Black kites circle low over a near village, or over the slopes just below the viewpoint; goats graze and wander on the rock by the tree by day (3D animals, lit by the same sun and sky as the tree, each with its own coat, horns and shadow); and a lamp burns at a monastery on a ridge at night.
   - On the nights of Tihar and Diwali every house is lit with oil lamps, and fireworks burst in sparks of gold, red, green and violet over the villages. The test panel's Festival night button shows it at any hour (by day it first sets the clock to the evening).
 - **A rainbow when there really is one.** Only with rain still in the air and the sun out and low enough: as a shower clears, or in a sun shower. It stands where the sun puts it, opposite the sun, so with this view it is mostly an afternoon sight; with a high sun only its feet show.
@@ -164,7 +174,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 ## Frequently asked questions
 
 ### How do I get a live wallpaper on Windows 11?
-On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-2.9.2.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
+On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.0.0.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
 
 ### Do I need Lively or Wallpaper Engine?
 No. The exe sets the wallpaper by itself on Windows 11 version 24H2 or later, with nothing else to install. Lively is only for older versions of Windows.
@@ -179,7 +189,7 @@ Yes. It has no ads, no account and no paid version. The source code is under the
 It uses your graphics chip while it animates, and it is built to stay out of the way of your other work. Choose **Animate while you look at the desktop** and it does the least while a window is in front. If it still feels heavy, set Quality to **Eco**.
 
 ### Does it work with two monitors?
-Yes. It was designed for a dual monitor desktop, as one 3840 × 1080 panorama across both screens. It also works on a single monitor.
+Yes. It was designed for a dual monitor desktop, as one 3840 × 1080 panorama across both screens. It also works on a single monitor, and on a landscape monitor beside a portrait one (see [Two monitors](#two-monitors)).
 
 ### What does it send over the internet?
 It asks [Open-Meteo](https://open-meteo.com/) for the weather at your location (and [WeatherAPI.com](https://www.weatherapi.com/) if you choose it), the app reads the nearest airport's weather report, and the app can look up where you are. It has no accounts, no ads and no tracking. See [Privacy](#privacy).

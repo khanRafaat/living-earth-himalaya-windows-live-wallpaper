@@ -29,6 +29,23 @@ uniform vec2 uRes;
 uniform float uHFov;
 uniform float uHorizonY;
 uniform vec3 uCamPos;
+// Where the screens are, as shares of the picture (x0, y0, x1, y1 from the bottom left; the main one first): a
+// landscape screen beside a portrait one leaves part of the picture on no screen (src/services/screens.js), and
+// nothing is worked out there. uScreenN 0: all of it is seen.
+uniform vec4 uScreens[4];
+uniform int uScreenN;
+// True when the pixel at fc is on no screen, nor within m pixels of one
+bool unseen(vec2 fc, float m) {
+  if (uScreenN <= 0) return false;
+  vec2 lo = fc + m;
+  vec2 hi = fc - m;
+  for (int i = 0; i < 4; i++) {
+    if (i >= uScreenN) break;
+    vec4 r = uScreens[i] * uRes.xyxy;
+    if (lo.x >= r.x && hi.x < r.z && lo.y >= r.y && hi.y < r.w) return false;
+  }
+  return true;
+}
 float pixelAngle() { return uHFov / uRes.x; }
 vec3 cameraRay(vec2 fc) {
   float pa = pixelAngle();
@@ -192,11 +209,22 @@ float villageField(vec2 q, float h) {
   return smoothstep(0.33, 0.55, n) * smoothstep(0.7, 1.0, h) * (1.0 - smoothstep(3.5, 4.0, h));
 }
 
+// The paragliders' takeoff and landing field (renderer.js planFlyingSite): meadows cleared in the forest, as real ones
+// are; some 30 to 55 m round the takeoff and 50 to 90 m round the field. uFlyOn 0: none.
+uniform vec4 uFlySite; // takeoff x, z; field x, z (km, the scene's axes)
+uniform float uFlyOn;
+float flyClearing(vec2 p) {
+  if (uFlyOn < 0.5) return 0.0;
+  float a = length(p - uFlySite.xy);
+  float b = length(p - uFlySite.zw);
+  return max(1.0 - smoothstep(0.03, 0.055, a), 1.0 - smoothstep(0.05, 0.09, b));
+}
+
 float forestDensity(vec2 q, float h) {
   float n = noise2(q * 1.1 + 3.7) * 0.6 + noise2(q * 4.3 + 1.1) * 0.3 + noise2(q * 17.0) * 0.1;
   float alt = smoothstep(3.9, 3.3, h) * smoothstep(0.1, 0.45, h);
-  // villages have cleared most of the forest for fields
-  return clamp(alt * (0.6 + 0.8 * n), 0.0, 1.0) * (1.0 - 0.88 * villageField(q, h));
+  // villages have cleared most of the forest for fields, and the paragliders their meadows (q has uSeedOff in it)
+  return clamp(alt * (0.6 + 0.8 * n), 0.0, 1.0) * (1.0 - 0.88 * villageField(q, h)) * (1.0 - flyClearing(q - uSeedOff));
 }
 
 // The road (road.js). The map holds the way from a point to the road's centre line, which is far from 0 away from the road.

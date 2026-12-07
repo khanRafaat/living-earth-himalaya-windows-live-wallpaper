@@ -8,7 +8,7 @@
   const LE = (window.LE = window.LE || {});
 
   LE.config = {
-    version: '2.9.2',
+    version: '3.0.0',
 
     location: {
       name: 'Dhaka',
@@ -45,6 +45,8 @@
       spanTurnDeg: 12, // across two screens, the great range turns this far right: the sharp peak at the centre would stand on
       // the bezel, and 12 degrees puts the bezel on a low ridge and that peak well inside the right-hand screen
       tree: true, // the tree on the rock at the left, and the leaves the wind carries past
+      rock: true, // the rock at the left that the tree, the flags and the goats stand on. Off: the slopes below show, after a new bake
+      taskbarPx: 48, // screen pixels at the bottom that Windows' taskbar covers: the road keeps clear of them. The app says how many
     },
 
     atmosphere: {
@@ -52,6 +54,14 @@
       treeWind: 1, // how strongly wind shows in the trees: 0 = off, 1 = natural, up to 3
       transitionSeconds: 90, // typical pace of a weather change; the real time depends on what's changing and the wind
     },
+
+    // your own picture in the sky: how it shows (src/engine/skypic.js has every setting and its default). The picture
+    // itself comes from the Windows app or the test panel (src/services/skypicture.js)
+    sky: {},
+    // the clock in the sky (src/ui/skyclock.js has every setting and its default; off unless turned on)
+    clock: {},
+    // the weather panel's style, Classic or the neon dashboard, and the dashboard's look (src/ui/dashboard.js)
+    dash: {},
 
     ui: {
       showPanel: true,
@@ -83,6 +93,20 @@
   c.render.calmSceneMs = num('calm', q.get('test') === '1' ? 0 : c.render.calmSceneMs); // tests look at every frame
   if (q.has('smartfps')) c.render.smartFps = q.get('smartfps') !== '0';
   if (q.has('tree')) c.render.tree = q.get('tree') !== '0';
+  if (q.has('rock')) c.render.rock = q.get('rock') !== '0';
+  if (q.has('skyclock')) c.clock = Object.assign({}, c.clock, { on: q.get('skyclock') !== '0' });
+  // the clock as the neon billboard, in a colour by name (magenta, cyan, lime, amber, red, ice) or any colour as six hex
+  // digits, without the # (which would start the address's fragment): ?skyclock=1&neon=ff8800
+  if (q.has('neon')) {
+    const n = String(q.get('neon') || '').toLowerCase();
+    const hex = /^#?[0-9a-f]{6}$/.test(n) ? '#' + n.replace('#', '') : null;
+    c.clock = Object.assign({}, c.clock, { style: 'billboard' }, hex ? { neon: 'custom', custom: hex } : { neon: n });
+  }
+  if (q.has('panelstyle')) c.dash = Object.assign({}, c.dash, { style: q.get('panelstyle') === 'neon' ? 'neon' : 'classic' });
+  if (q.has('accent')) c.dash = Object.assign({}, c.dash, { accent: q.get('accent') });
+  c.render.taskbarPx = Math.min(400, Math.max(0, num('taskbar', c.render.taskbarPx)));
+  // where the screens are, from the Windows app (services/screens.js reads it): "3000x1920_x.y.w.h.wx.wy.ww.wh.main_…"
+  c.screens = q.get('screens') || null;
   c.render.quality = q.get('quality') || c.render.quality;
   c.render.renderScale = num('scale', c.render.renderScale);
   c.render.heading = num('heading', c.render.heading);
@@ -112,6 +136,7 @@
   c.road = q.get('road') !== '0'; // the road on the hillside and its traffic
   c.birds = q.get('birds') !== '0'; // birds alone, while smoke, meteors and lights stay
   c.traffic = ['light', 'normal', 'busy'].includes(q.get('traffic')) ? q.get('traffic') : 'normal'; // how much is on the road
+  c.air = ['light', 'normal', 'busy'].includes(q.get('air')) ? q.get('air') : 'normal'; // how many airliners a day (life.js AIR)
   c.leaves = q.get('leaves') !== '0'; // the leaves the wind carries past. The tree stays
   c.mist = q.get('mist') !== '0'; // mist rising off the forest
   c.banners = q.get('banners') !== '0'; // banner clouds streaming from the high peaks in the wind
@@ -123,6 +148,8 @@
   c.rainbow = q.get('rainbow') !== '0'; // a rainbow when the sun comes out on the rain
   c.planes = q.get('planes') !== '0'; // an airliner crossing high above now and then, with its contrail
   c.animals = q.get('animals') !== '0'; // herds grazing on the near meadows by day
+  c.paragliders = q.get('paragliders') !== '0'; // paragliders flying from a slope in view on a good flying day
+  c.gliderSize = q.get('gliders') === 'real' ? 'real' : 'large'; // drawn about twice life size, easier to see; or real size
   c.flags = q.get('flags') !== '0'; // the line of prayer flags from the tree to a stake on the rock
   if (['right-bottom', 'right-top', 'left-bottom', 'left-top'].includes(q.get('corner'))) c.ui.panelPosition = q.get('corner');
   if (['small', 'medium', 'large'].includes(q.get('panelsize'))) c.ui.panelSize = q.get('panelsize');

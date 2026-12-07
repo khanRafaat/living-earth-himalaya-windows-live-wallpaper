@@ -51,8 +51,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Khan Rafaat Abtahe")]
 [assembly: AssemblyCopyright("© 2026 Khan Rafaat Abtahe. MIT licence")]
 [assembly: AssemblyDescription("Living Earth Himalaya live wallpaper. Author: Khan Rafaat Abtahe")]
-[assembly: AssemblyVersion("2.9.2.0")]
-[assembly: AssemblyFileVersion("2.9.2.0")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 namespace LivingEarth
 {
@@ -180,6 +180,8 @@ namespace LivingEarth
         public static readonly string[] PanelSizes = { "small", "medium", "large" };
         // How much traffic is on the road. The same order as TRAFFIC in src/main.js.
         public static readonly string[] Traffics = { "light", "normal", "busy" };
+        // How large the paragliders are drawn: about twice life size, easier to see, or real size. The order of GLIDERS in host.js.
+        public static readonly string[] GliderSizes = { "large", "real" };
         // What draws the picture: chosen for the device, the graphics chip, or the processor (GraphicsChip.Choose)
         public static readonly string[] Devices = { "auto", "gpu", "cpu" };
 
@@ -190,12 +192,15 @@ namespace LivingEarth
         public Place Manual;   // the place chosen by hand
         public Place Detected; // the last place found automatically
         public bool Road = true, Birds = true, Leaves = true; // what is in the scene
-        public bool Tree = true, Mist = true, Smoke = true, Fires = true, Lights = true, Stars = true, Planes = true, Rainbow = true, Flags = true, Animals = true;
+        public bool Tree = true, Mist = true, Smoke = true, Fires = true, Lights = true, Stars = true, Planes = true, Rainbow = true, Flags = true, Animals = true, Paragliders = true;
         public bool Banners = true; // clouds streaming from the high peaks in the wind
+        public bool Rock = true; // the rock at the left. Off also takes the tree, the flags and the goats that stand on it
         public bool Panel = true; // the clock and weather panel
         public string Corner = "right-bottom";
         public string PanelSize = "medium";
         public string Traffic = "normal";
+        public string AirTraffic = "normal"; // how many airliners a day: light, normal or busy (life.js AIR), the same names as Traffics
+        public string GliderSize = "large"; // the paragliders about twice life size, easier to see; or "real" (3.0.0)
         public bool WindowsBackground = true; // Windows' own background shows a still of the scene
         public bool AutoUpdate = true; // the exe puts in a new version from GitHub by itself (Updater)
         public bool Airport = true; // the nearest airport's report of mist, fog and visibility (Observer)
@@ -224,7 +229,18 @@ namespace LivingEarth
             catch (Exception) { return ""; }
         }
 
-        public Settings Copy() { return (Settings)MemberwiseClone(); }
+        public SkyLook Sky = new SkyLook(); // your own picture in the sky (the Sky, clock and weather window)
+        public ClockLook Clock = new ClockLook(); // the clock in the sky (the same window)
+        public DashLook Dash = new DashLook(); // the weather panel's style and the neon dashboard (the same window)
+
+        public Settings Copy()
+        {
+            var c = (Settings)MemberwiseClone();
+            c.Sky = Sky.Copy();
+            c.Clock = Clock.Copy();
+            c.Dash = Dash.Copy();
+            return c;
+        }
 
         public static RestMode ParseMode(string s)
         {
@@ -264,6 +280,7 @@ namespace LivingEarth
             s.Birds = !(v.TryGetValue("birds", out x) && x == "off");
             s.Leaves = !(v.TryGetValue("leaves", out x) && x == "off");
             s.Tree = !(v.TryGetValue("tree", out x) && x == "off");
+            s.Rock = !(v.TryGetValue("rock", out x) && x == "off");
             s.Mist = !(v.TryGetValue("mist", out x) && x == "off");
             s.Banners = !(v.TryGetValue("banners", out x) && x == "off");
             s.Smoke = !(v.TryGetValue("smoke", out x) && x == "off");
@@ -274,15 +291,21 @@ namespace LivingEarth
             s.Rainbow = !(v.TryGetValue("rainbow", out x) && x == "off");
             s.Flags = !(v.TryGetValue("flags", out x) && x == "off");
             s.Animals = !(v.TryGetValue("animals", out x) && x == "off");
-            s.Panel = !(v.TryGetValue("panel", out x) && x == "off");
+            s.Paragliders = !(v.TryGetValue("paragliders", out x) && x == "off");
+            if (v.TryGetValue("paraglidersize", out x) && Array.IndexOf(GliderSizes, x) >= 0) s.GliderSize = x;
+            s.Panel =!(v.TryGetValue("panel", out x) && x == "off");
             if (v.TryGetValue("corner", out x) && Array.IndexOf(Corners, x) >= 0) s.Corner = x;
             if (v.TryGetValue("panelsize", out x) && Array.IndexOf(PanelSizes, x) >= 0) s.PanelSize = x;
             if (v.TryGetValue("traffic", out x) && Array.IndexOf(Traffics, x) >= 0) s.Traffic = x;
+            if (v.TryGetValue("airtraffic", out x) && Array.IndexOf(Traffics, x) >= 0) s.AirTraffic = x;
             s.WindowsBackground = !(v.TryGetValue("windowsbackground", out x) && x == "off");
             s.AutoUpdate = !(v.TryGetValue("autoupdate", out x) && x == "off");
             s.Airport = !(v.TryGetValue("airport", out x) && x == "off");
             if (v.TryGetValue("source", out x) && Array.IndexOf(Sources, x) >= 0) s.Source = x;
             if (v.TryGetValue("weatherapikey", out x)) s.WeatherApiKey = Unprotect(x);
+            s.Sky.Read(v);
+            s.Clock.Read(v);
+            s.Dash.Read(v);
             return s;
         }
 
@@ -297,6 +320,7 @@ namespace LivingEarth
             b.Append("birds=").Append(Birds ? "on" : "off").Append("\r\n");
             b.Append("leaves=").Append(Leaves ? "on" : "off").Append("\r\n");
             b.Append("tree=").Append(Tree ? "on" : "off").Append("\r\n");
+            b.Append("rock=").Append(Rock ? "on" : "off").Append("\r\n");
             b.Append("mist=").Append(Mist ? "on" : "off").Append("\r\n");
             b.Append("banners=").Append(Banners ? "on" : "off").Append("\r\n");
             b.Append("smoke=").Append(Smoke ? "on" : "off").Append("\r\n");
@@ -307,10 +331,13 @@ namespace LivingEarth
             b.Append("rainbow=").Append(Rainbow ? "on" : "off").Append("\r\n");
             b.Append("flags=").Append(Flags ? "on" : "off").Append("\r\n");
             b.Append("animals=").Append(Animals ? "on" : "off").Append("\r\n");
+            b.Append("paragliders=").Append(Paragliders ? "on" : "off").Append("\r\n");
+            b.Append("paraglidersize=").Append(GliderSize).Append("\r\n");
             b.Append("panel=").Append(Panel ? "on" : "off").Append("\r\n");
             b.Append("corner=").Append(Corner).Append("\r\n");
             b.Append("panelsize=").Append(PanelSize).Append("\r\n");
             b.Append("traffic=").Append(Traffic).Append("\r\n");
+            b.Append("airtraffic=").Append(AirTraffic).Append("\r\n");
             b.Append("windowsbackground=").Append(WindowsBackground ? "on" : "off").Append("\r\n");
             b.Append("autoupdate=").Append(AutoUpdate ? "on" : "off").Append("\r\n");
             b.Append("airport=").Append(Airport ? "on" : "off").Append("\r\n");
@@ -318,6 +345,9 @@ namespace LivingEarth
             if (WeatherApiKey.Length > 0) b.Append("weatherapikey=").Append(Protect(WeatherApiKey)).Append("\r\n");
             WritePlace(b, "manual", Manual);
             WritePlace(b, "detected", Detected);
+            Sky.Write(b);
+            Clock.Write(b);
+            Dash.Write(b);
             File.WriteAllText(path, b.ToString(), new UTF8Encoding(false));
         }
 
@@ -343,6 +373,613 @@ namespace LivingEarth
             b.Append(key).Append(".name=").Append(p.Name).Append("\r\n");
             b.Append(key).Append(".detail=").Append(p.Detail).Append("\r\n");
             b.Append(key).Append(".source=").Append(p.Source).Append("\r\n");
+        }
+    }
+
+    // ====================================================================== the sky picture
+    /// <summary>
+    /// Your own picture in the sky, and how it shows: the same settings, and the same defaults, as src/engine/skypic.js.
+    /// The picture itself is kept by SkyStore; Id names it, "" for none.
+    /// </summary>
+    public sealed class SkyLook
+    {
+        public static readonly string[] Fits = { "fill", "fit", "stretch" };
+        public static readonly string[] Spreads = { "span", "each" };
+        public static readonly string[] Lights = { "sky", "own" };
+        public static readonly string[] Blends = { "normal", "glow", "tint" };
+        public static readonly string[] Shows = { "always", "day", "night" };
+
+        public string Id = "";   // the picture kept (SkyStore), "" for none
+        public string Name = ""; // its file's name, to show in the window
+        public bool On = true;
+        public double Opacity = 0.6;
+        public string Fit = "fill", Spread = "span", Light = "sky", Blend = "normal", Show = "always";
+        public double Zoom = 1, X = 0, Y = 0;
+        public bool Flip;
+        public double Bright = 0, Contrast = 1, Sat = 1, Warm = 0, Soft = 0, Fade = 0.3;
+
+        public SkyLook Copy() { return (SkyLook)MemberwiseClone(); }
+
+        /// <summary>Where it lies and how it is graded back to how they start; which picture, and how much of it, stay.</summary>
+        public void ResetAdjustments()
+        {
+            var d = new SkyLook();
+            Fit = d.Fit; Spread = d.Spread; Zoom = d.Zoom; X = d.X; Y = d.Y; Flip = d.Flip;
+            Bright = d.Bright; Contrast = d.Contrast; Sat = d.Sat; Warm = d.Warm; Soft = d.Soft; Fade = d.Fade;
+        }
+
+        public void Read(Dictionary<string, string> v)
+        {
+            string x;
+            if (v.TryGetValue("sky.id", out x) && Regex.IsMatch(x, "^[0-9a-f]{1,32}$")) Id = x;
+            if (v.TryGetValue("sky.name", out x)) Name = x;
+            On = !(v.TryGetValue("sky.on", out x) && x == "off");
+            Flip = v.TryGetValue("sky.flip", out x) && x == "on";
+            Fit = Pick(v, "sky.fit", Fits, Fit);
+            Spread = Pick(v, "sky.spread", Spreads, Spread);
+            Light = Pick(v, "sky.light", Lights, Light);
+            Blend = Pick(v, "sky.blend", Blends, Blend);
+            Show = Pick(v, "sky.show", Shows, Show);
+            Opacity = Num(v, "sky.opacity", 0, 1, Opacity);
+            Zoom = Num(v, "sky.zoom", 0.5, 4, Zoom);
+            X = Num(v, "sky.x", -1, 1, X);
+            Y = Num(v, "sky.y", -1, 1, Y);
+            Bright = Num(v, "sky.bright", -1, 1, Bright);
+            Contrast = Num(v, "sky.contrast", 0.5, 2, Contrast);
+            Sat = Num(v, "sky.sat", 0, 2, Sat);
+            Warm = Num(v, "sky.warm", -1, 1, Warm);
+            Soft = Num(v, "sky.soft", 0, 1, Soft);
+            Fade = Num(v, "sky.fade", 0, 1, Fade);
+        }
+
+        public void Write(StringBuilder b)
+        {
+            b.Append("sky.id=").Append(Id).Append("\r\n");
+            b.Append("sky.name=").Append(Name.Replace("\r", "").Replace("\n", "")).Append("\r\n");
+            b.Append("sky.on=").Append(On ? "on" : "off").Append("\r\n");
+            b.Append("sky.opacity=").Append(F(Opacity)).Append("\r\n");
+            b.Append("sky.fit=").Append(Fit).Append("\r\n");
+            b.Append("sky.spread=").Append(Spread).Append("\r\n");
+            b.Append("sky.light=").Append(Light).Append("\r\n");
+            b.Append("sky.blend=").Append(Blend).Append("\r\n");
+            b.Append("sky.show=").Append(Show).Append("\r\n");
+            b.Append("sky.zoom=").Append(F(Zoom)).Append("\r\n");
+            b.Append("sky.x=").Append(F(X)).Append("\r\n");
+            b.Append("sky.y=").Append(F(Y)).Append("\r\n");
+            b.Append("sky.flip=").Append(Flip ? "on" : "off").Append("\r\n");
+            b.Append("sky.bright=").Append(F(Bright)).Append("\r\n");
+            b.Append("sky.contrast=").Append(F(Contrast)).Append("\r\n");
+            b.Append("sky.sat=").Append(F(Sat)).Append("\r\n");
+            b.Append("sky.warm=").Append(F(Warm)).Append("\r\n");
+            b.Append("sky.soft=").Append(F(Soft)).Append("\r\n");
+            b.Append("sky.fade=").Append(F(Fade)).Append("\r\n");
+        }
+
+        /// <summary>For state.js: what src/services/skypicture.js leSetSky takes. src: the picture's script, as a file:// address.</summary>
+        public string Js(string src)
+        {
+            var b = new StringBuilder("{ id: '").Append(Id).Append("', src: ").Append(JsText(src)).Append(", name: ").Append(JsText(Name));
+            b.Append(", on: ").Append(On ? "true" : "false").Append(", opacity: ").Append(F(Opacity));
+            b.Append(", fit: '").Append(Fit).Append("', spread: '").Append(Spread).Append("', light: '").Append(Light);
+            b.Append("', blend: '").Append(Blend).Append("', show: '").Append(Show).Append('\'');
+            b.Append(", zoom: ").Append(F(Zoom)).Append(", x: ").Append(F(X)).Append(", y: ").Append(F(Y)).Append(", flip: ").Append(Flip ? "true" : "false");
+            b.Append(", bright: ").Append(F(Bright)).Append(", contrast: ").Append(F(Contrast)).Append(", sat: ").Append(F(Sat));
+            b.Append(", warm: ").Append(F(Warm)).Append(", soft: ").Append(F(Soft)).Append(", fade: ").Append(F(Fade)).Append(" }");
+            return b.ToString();
+        }
+
+        /** A JavaScript string with everything but plain letters, digits and a few signs escaped. */
+        internal static string JsText(string s)
+        {
+            var b = new StringBuilder("'");
+            foreach (char c in s ?? "")
+            {
+                if (c < 128 && (char.IsLetterOrDigit(c) || " ,.-_:/".IndexOf(c) >= 0)) b.Append(c);
+                else b.Append("\\u").Append(((int)c).ToString("x4"));
+            }
+            return b.Append('\'').ToString();
+        }
+
+        private static string F(double d) { return d.ToString("0.###", CultureInfo.InvariantCulture); }
+
+        private static string Pick(Dictionary<string, string> v, string key, string[] all, string had)
+        {
+            string x;
+            return v.TryGetValue(key, out x) && Array.IndexOf(all, x) >= 0 ? x : had;
+        }
+
+        private static double Num(Dictionary<string, string> v, string key, double min, double max, double had)
+        {
+            string x;
+            double d;
+            if (!v.TryGetValue(key, out x) || !double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out d) || double.IsNaN(d)) return had;
+            return Math.Max(min, Math.Min(max, d));
+        }
+    }
+
+    /// <summary>The clock in the sky: the same settings, and the same defaults, as src/ui/skyclock.js.</summary>
+    public sealed class ClockLook
+    {
+        public static readonly string[] Weights = { "thin", "light", "regular", "bold" };
+        public static readonly string[] Colours = { "light", "white", "warm", "custom" };
+        public static readonly string[] Styles = { "sky", "billboard" };
+        public static readonly string[] Neons = { "magenta", "cyan", "lime", "amber", "red", "ice", "custom" };
+
+        public bool On, H24, Seconds = true, Date = true, Behind = true;
+        public int Size = 120; // its digits' font, in the page's pixels
+        public string Weight = "light", Colour = "light", Custom = "#ffffff";
+        public double Opacity = 0.9;
+        public double X = 0.14, Y = 0.17; // its top left corner, as a share of the page
+        public string Style = "sky", Neon = "magenta"; // in the sky, or a neon billboard on the land, and its glow
+        public int Turn = 22; // degrees the billboard is turned
+
+        public ClockLook Copy() { return (ClockLook)MemberwiseClone(); }
+
+        /// <summary>How it looks and where it is back to how they start; whether it shows stays.</summary>
+        public void ResetLook()
+        {
+            bool on = On;
+            var d = new ClockLook();
+            H24 = d.H24; Seconds = d.Seconds; Date = d.Date; Behind = d.Behind; Size = d.Size; Weight = d.Weight;
+            Colour = d.Colour; Custom = d.Custom; Opacity = d.Opacity; X = d.X; Y = d.Y; Neon = d.Neon; Turn = d.Turn;
+            On = on;
+        }
+
+        public void Read(Dictionary<string, string> v)
+        {
+            string x;
+            On = v.TryGetValue("clock.on", out x) && x == "on";
+            H24 = v.TryGetValue("clock.h24", out x) && x == "on";
+            Seconds = !(v.TryGetValue("clock.seconds", out x) && x == "off");
+            Date = !(v.TryGetValue("clock.date", out x) && x == "off");
+            Behind = !(v.TryGetValue("clock.behind", out x) && x == "off");
+            int i;
+            if (v.TryGetValue("clock.size", out x) && int.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) Size = Math.Max(40, Math.Min(260, i));
+            if (v.TryGetValue("clock.weight", out x) && Array.IndexOf(Weights, x) >= 0) Weight = x;
+            if (v.TryGetValue("clock.colour", out x) && Array.IndexOf(Colours, x) >= 0) Colour = x;
+            if (v.TryGetValue("clock.custom", out x) && Regex.IsMatch(x, "^#[0-9a-f]{6}$")) Custom = x;
+            Opacity = Num(v, "clock.opacity", 0.15, 1, Opacity);
+            if (v.TryGetValue("clock.style", out x) && Array.IndexOf(Styles, x) >= 0) Style = x;
+            if (v.TryGetValue("clock.neon", out x) && Array.IndexOf(Neons, x) >= 0) Neon = x;
+            if (v.TryGetValue("clock.turn", out x) && int.TryParse(x, NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) Turn = Math.Max(-45, Math.Min(45, i));
+            X = Num(v, "clock.x", 0, 1, X);
+            Y = Num(v, "clock.y", 0, 1, Y);
+        }
+
+        public void Write(StringBuilder b)
+        {
+            b.Append("clock.on=").Append(On ? "on" : "off").Append("\r\n");
+            b.Append("clock.h24=").Append(H24 ? "on" : "off").Append("\r\n");
+            b.Append("clock.seconds=").Append(Seconds ? "on" : "off").Append("\r\n");
+            b.Append("clock.date=").Append(Date ? "on" : "off").Append("\r\n");
+            b.Append("clock.behind=").Append(Behind ? "on" : "off").Append("\r\n");
+            b.Append("clock.size=").Append(Size.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+            b.Append("clock.weight=").Append(Weight).Append("\r\n");
+            b.Append("clock.colour=").Append(Colour).Append("\r\n");
+            b.Append("clock.custom=").Append(Custom).Append("\r\n");
+            b.Append("clock.opacity=").Append(F(Opacity)).Append("\r\n");
+            b.Append("clock.x=").Append(F(X)).Append("\r\n");
+            b.Append("clock.y=").Append(F(Y)).Append("\r\n");
+            b.Append("clock.style=").Append(Style).Append("\r\n");
+            b.Append("clock.neon=").Append(Neon).Append("\r\n");
+            b.Append("clock.turn=").Append(Turn.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        }
+
+        /// <summary>For state.js: what src/ui/skyclock.js takes (leSetClock).</summary>
+        public string Js()
+        {
+            return "{ on: " + B(On) + ", h24: " + B(H24) + ", seconds: " + B(Seconds) + ", date: " + B(Date) + ", behind: " + B(Behind) +
+                   ", size: " + Size.ToString(CultureInfo.InvariantCulture) + ", weight: '" + Weight + "', color: '" + Colour + "', custom: '" + Custom +
+                   "', opacity: " + F(Opacity) + ", x: " + F(X) + ", y: " + F(Y) + ", style: '" + Style + "', neon: '" + Neon +
+                   "', turn: " + Turn.ToString(CultureInfo.InvariantCulture) + " }";
+        }
+
+        private static string B(bool b) { return b ? "true" : "false"; }
+        private static string F(double d) { return d.ToString("0.####", CultureInfo.InvariantCulture); }
+
+        private static double Num(Dictionary<string, string> v, string key, double min, double max, double had)
+        {
+            string x;
+            double d;
+            if (!v.TryGetValue(key, out x) || !double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out d) || double.IsNaN(d)) return had;
+            return Math.Max(min, Math.Min(max, d));
+        }
+    }
+
+    /// <summary>The weather panel's style, Classic or the neon dashboard, and the dashboard's look: as src/ui/dashboard.js.</summary>
+    public sealed class DashLook
+    {
+        public static readonly string[] Styles = { "classic", "neon" };
+        public static readonly string[] Accents = { "auto", "cyan", "magenta", "lime", "amber", "ice" };
+
+        public string Style = "classic", Accent = "auto";
+        public double Opacity = 0.94;
+        public bool DimNight = true;
+        public double X = double.NaN, Y = double.NaN; // where it was moved to (its top left, a share of the page); NaN: in its corner
+
+        public DashLook Copy() { return (DashLook)MemberwiseClone(); }
+
+        /// <summary>How it looks back to how it starts; the style chosen stays.</summary>
+        public void ResetLook()
+        {
+            var d = new DashLook();
+            Accent = d.Accent; Opacity = d.Opacity; DimNight = d.DimNight;
+        }
+
+        public void Read(Dictionary<string, string> v)
+        {
+            string x;
+            double d;
+            if (v.TryGetValue("dash.style", out x) && Array.IndexOf(Styles, x) >= 0) Style = x;
+            if (v.TryGetValue("dash.accent", out x) && Array.IndexOf(Accents, x) >= 0) Accent = x;
+            if (v.TryGetValue("dash.opacity", out x) && double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && !double.IsNaN(d))
+                Opacity = Math.Max(0.3, Math.Min(1, d));
+            DimNight = !(v.TryGetValue("dash.dimnight", out x) && x == "off");
+            double px, py;
+            if (v.TryGetValue("dash.x", out x) && double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out px) &&
+                v.TryGetValue("dash.y", out x) && double.TryParse(x, NumberStyles.Float, CultureInfo.InvariantCulture, out py) &&
+                px >= 0 && px <= 1 && py >= 0 && py <= 1)
+            {
+                X = px;
+                Y = py;
+            }
+        }
+
+        public void Write(StringBuilder b)
+        {
+            b.Append("dash.style=").Append(Style).Append("\r\n");
+            b.Append("dash.accent=").Append(Accent).Append("\r\n");
+            b.Append("dash.opacity=").Append(Opacity.ToString("0.###", CultureInfo.InvariantCulture)).Append("\r\n");
+            b.Append("dash.dimnight=").Append(DimNight ? "on" : "off").Append("\r\n");
+            b.Append("dash.x=").Append(double.IsNaN(X) ? "corner" : X.ToString("0.####", CultureInfo.InvariantCulture)).Append("\r\n");
+            b.Append("dash.y=").Append(double.IsNaN(Y) ? "corner" : Y.ToString("0.####", CultureInfo.InvariantCulture)).Append("\r\n");
+        }
+
+        /// <summary>For state.js: what src/ui/dashboard.js takes (leSetDash).</summary>
+        public string Js()
+        {
+            return "{ style: '" + Style + "', accent: '" + Accent + "', opacity: " + Opacity.ToString("0.###", CultureInfo.InvariantCulture) +
+                   ", dimNight: " + (DimNight ? "true" : "false") +
+                   ", x: " + (double.IsNaN(X) ? "null" : X.ToString("0.####", CultureInfo.InvariantCulture)) +
+                   ", y: " + (double.IsNaN(Y) ? "null" : Y.ToString("0.####", CultureInfo.InvariantCulture)) + " }";
+        }
+    }
+
+    /// <summary>
+    /// Where the page says the clock, the weather panel and the sky picture are while they are being arranged: its title,
+    /// "LE layout 3840x1080; clock l t w h x y; panel l t w h x y; picture x y zoom" (src/ui/widgets.js), boxes in the
+    /// page's CSS pixels, "-" for what is not shown or not moved.
+    /// </summary>
+    public sealed class PageLayout
+    {
+        public int W, H;
+        public Rectangle Clock = Rectangle.Empty, Panel = Rectangle.Empty;
+        public double ClockX = double.NaN, ClockY = double.NaN, PanelX = double.NaN, PanelY = double.NaN;
+        public bool HasPanel, HasPicture;
+        public double PicX = double.NaN, PicY = double.NaN, PicZoom = double.NaN;
+
+        public static PageLayout Parse(string title)
+        {
+            if (title == null || !title.StartsWith("LE layout ", StringComparison.Ordinal)) return null;
+            // Edge's own words come after it (" - Profile 1 - Microsoft Edge"), and the page's "-" is a value: so each part
+            // takes only the words it has, and what follows the last is left
+            string[] parts = title.Substring(10).Split(';');
+            if (parts.Length < 3) return null;
+            var l = new PageLayout();
+            string[] wh = parts[0].Trim().Split('x');
+            if (wh.Length != 2 || !int.TryParse(wh[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out l.W) ||
+                !int.TryParse(wh[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out l.H) || l.W <= 0 || l.H <= 0) return null;
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string[] f = parts[i].Trim().Split(' ');
+                if (f.Length < 2) continue;
+                if ((f[0] == "clock" || f[0] == "panel") && f.Length >= 7)
+                {
+                    int x, y, w, h;
+                    if (!int.TryParse(f[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x) || !int.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y) ||
+                        !int.TryParse(f[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out w) || !int.TryParse(f[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out h)) continue;
+                    var r = new Rectangle(x, y, w, h);
+                    double fx = Share(f[5]), fy = Share(f[6]);
+                    if (f[0] == "clock") { l.Clock = r; l.ClockX = fx; l.ClockY = fy; }
+                    else { l.Panel = r; l.PanelX = fx; l.PanelY = fy; l.HasPanel = true; }
+                }
+                else if (f[0] == "picture" && f.Length >= 4)
+                {
+                    l.PicX = Num(f[1], -1, 1);
+                    l.PicY = Num(f[2], -1, 1);
+                    l.PicZoom = Num(f[3], 0.5, 4);
+                    l.HasPicture = !double.IsNaN(l.PicX) && !double.IsNaN(l.PicY) && !double.IsNaN(l.PicZoom);
+                }
+            }
+            return l;
+        }
+
+        private static double Share(string v) { return Num(v, 0, 1); }
+
+        private static double Num(string v, double min, double max)
+        {
+            double d;
+            if (v == "-" || !double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d) || double.IsNaN(d)) return double.NaN;
+            return Math.Max(min, Math.Min(max, d));
+        }
+
+        /** A point on the screens (pixels) as a point on the page (its CSS pixels): the wallpaper covers `screens`. */
+        public PointF ToPage(Point p, Rectangle screens)
+        {
+            double sx = W > 0 && screens.Width > 0 ? W / (double)screens.Width : 1;
+            double sy = H > 0 && screens.Height > 0 ? H / (double)screens.Height : 1;
+            return new PointF((float)((p.X - screens.Left) * sx), (float)((p.Y - screens.Top) * sy));
+        }
+    }
+
+    /// <summary>
+    /// Arranging the clock, the weather panel and the sky picture on the desktop. The wallpaper gets no mouse (the
+    /// desktop's icons take it), so this window, as big as all the screens and all but see-through, takes it and hands
+    /// the app where the pointer is, its button, and the wheel; the app hands them to the page (state.js), which moves
+    /// what is under the pointer. A small bar says what to do and has Put back and Done; Esc is Done too.
+    /// </summary>
+    public sealed class ArrangeWindow : Form
+    {
+        /** The pointer on the screens, and whether the left button is down. */
+        public event Action<Point, bool> Pointer;
+        /** The wheel turned: notches, away from you positive. */
+        public event Action<int> Wheel;
+        public event EventHandler Finish, PutBack;
+        /** Whether a point on the screens is over something that can be moved: the pointer shows it can be dragged. */
+        public Func<Point, bool> OverSomething;
+        private readonly Form bar;
+        private bool down;
+        private int wheelRest;
+
+        public ArrangeWindow(Rectangle screens)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = screens;
+            BackColor = Color.Black;
+            Opacity = 0.01; // all but see-through, yet it takes the mouse
+            KeyPreview = true;
+            Text = "Arranging the clock and weather";
+            MouseDown += delegate(object o, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                down = true;
+                Send(e.Location);
+            };
+            MouseMove += delegate(object o, MouseEventArgs e)
+            {
+                Point at = PointToScreen(e.Location);
+                bool over = down || (OverSomething != null && OverSomething(at));
+                Cursor want = over ? Cursors.SizeAll : Cursors.Default;
+                if (Cursor != want) Cursor = want;
+                Send(e.Location);
+            };
+            MouseUp += delegate(object o, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                down = false;
+                Send(e.Location);
+            };
+            MouseWheel += delegate(object o, MouseEventArgs e)
+            {
+                wheelRest += e.Delta;
+                int n = wheelRest / 120;
+                if (n == 0) return;
+                wheelRest -= n * 120;
+                if (Wheel != null) Wheel(n);
+            };
+            KeyDown += delegate(object o, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter) Done();
+            };
+
+            bar = new Form
+            {
+                FormBorderStyle = FormBorderStyle.FixedToolWindow, ShowInTaskbar = false, TopMost = true, StartPosition = FormStartPosition.Manual,
+                Text = "Arrange the clock and weather", ControlBox = false, KeyPreview = true, BackColor = Color.White,
+                Font = new Font("Segoe UI", 9f)
+            };
+            var note = new Label
+            {
+                Text = "Drag the clock and the weather panel where you want them. Drag the sky to move your sky picture, turn the " +
+                       "mouse wheel to zoom it. Your windows went down to show the desktop; they come back when you are done.",
+                Location = new Point(14, 12), Size = new Size(430, 52)
+            };
+            var putBack = new Button { Text = "Put them back", Location = new Point(14, 72), Size = new Size(120, 28), FlatStyle = FlatStyle.System };
+            var done = new Button { Text = "Done", Location = new Point(344, 72), Size = new Size(100, 28), FlatStyle = FlatStyle.System };
+            putBack.Click += delegate { if (PutBack != null) PutBack(this, EventArgs.Empty); };
+            done.Click += delegate { Done(); };
+            bar.Controls.AddRange(new Control[] { note, putBack, done });
+            bar.ClientSize = new Size(458, 112);
+            bar.AcceptButton = done;
+            bar.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Done(); };
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            bar.Location = new Point(work.Left + (work.Width - bar.Width) / 2, work.Top + 24);
+        }
+
+        /** The bar, for the tests. */
+        public Form Bar { get { return bar; } }
+
+        private void Send(Point local)
+        {
+            if (Pointer != null) Pointer(PointToScreen(local), down);
+        }
+
+        private void Done()
+        {
+            if (Finish != null) Finish(this, EventArgs.Empty);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            bar.Show(this); // owned: always above it
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            bar.Close();
+            bar.Dispose();
+            base.OnFormClosed(e);
+        }
+    }
+
+    /// <summary>
+    /// Where the sky pictures are kept: %LOCALAPPDATA%\LivingEarth\sky, outside the page's folder, which each update
+    /// replaces. A picture chosen is made no larger than the wallpaper needs, turned the way the camera held it, and kept
+    /// twice: as itself (for the window's thumbnail) and as a script that hands it to the page, sky-id.js. A page on
+    /// file:// can load a script from anywhere, but can't read a picture file into WebGL.
+    /// </summary>
+    public static class SkyStore
+    {
+        public const int MaxSide = 3840; // the widest wallpaper it is made for: two 1920 screens
+        public const long MaxBytes = 80L << 20;
+
+        public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LivingEarth", "sky");
+
+        public static string ScriptPath(string id) { return Path.Combine(Dir, "sky-" + id + ".js"); }
+
+        public static string ScriptUrl(string id) { return new Uri(ScriptPath(id)).AbsoluteUri; }
+
+        /// <summary>
+        /// Keeps the picture in this file. Returns its id (the start of the SHA-256 of what is kept, so the same picture
+        /// keeps its id), or throws with a sentence for the window. A see-through picture stays PNG; others become JPEG.
+        /// </summary>
+        public static string Keep(string file)
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists) throw new IOException("The file is not there any more.");
+            if (info.Length > MaxBytes) throw new IOException("The file is larger than 80 MB.");
+            Image src;
+            try { src = Image.FromStream(new MemoryStream(File.ReadAllBytes(file))); }
+            catch (ArgumentException) { throw new IOException("Windows can't read this file as a picture. PNG, JPEG, BMP and GIF work."); }
+            using (src)
+            {
+                Upright(src);
+                double k = Math.Min(1.0, MaxSide / (double)Math.Max(src.Width, src.Height));
+                int w = Math.Max(1, (int)Math.Round(src.Width * k));
+                int h = Math.Max(1, (int)Math.Round(src.Height * k));
+                using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        using (var wrap = new System.Drawing.Imaging.ImageAttributes())
+                        {
+                            wrap.SetWrapMode(WrapMode.TileFlipXY); // no dark line at the edges
+                            g.DrawImage(src, new Rectangle(0, 0, w, h), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, wrap);
+                        }
+                    }
+                    bool clear = Image.IsAlphaPixelFormat(src.PixelFormat) && SeeThrough(bmp);
+                    byte[] data;
+                    using (var ms = new MemoryStream())
+                    {
+                        if (clear) bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                        else
+                        {
+                            var jpeg = Array.Find(System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders(), c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                            using (var p = new System.Drawing.Imaging.EncoderParameters(1))
+                            {
+                                p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
+                                bmp.Save(ms, jpeg, p);
+                            }
+                        }
+                        data = ms.ToArray();
+                    }
+                    string id;
+                    using (var sha = SHA256.Create())
+                        id = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").Substring(0, 16).ToLowerInvariant();
+                    Directory.CreateDirectory(Dir);
+                    File.WriteAllBytes(Path.Combine(Dir, "sky-" + id + (clear ? ".png" : ".jpg")), data);
+                    string js = "window.leSkyPicture && window.leSkyPicture('" + id + "', 'data:image/" + (clear ? "png" : "jpeg") + ";base64," +
+                                Convert.ToBase64String(data) + "');\n";
+                    string tmp = ScriptPath(id) + ".tmp";
+                    File.WriteAllText(tmp, js, new UTF8Encoding(false));
+                    if (File.Exists(ScriptPath(id))) File.Delete(ScriptPath(id));
+                    File.Move(tmp, ScriptPath(id));
+                    return id;
+                }
+            }
+        }
+
+        /// <summary>The picture kept under this id, for the thumbnail; null if there is none.</summary>
+        public static Image Load(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            foreach (string ext in new[] { ".jpg", ".png" })
+            {
+                string p = Path.Combine(Dir, "sky-" + id + ext);
+                try { if (File.Exists(p)) return Image.FromStream(new MemoryStream(File.ReadAllBytes(p))); }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        /// <summary>True when this id's script is there to load.</summary>
+        public static bool Has(string id) { return !string.IsNullOrEmpty(id) && File.Exists(ScriptPath(id)); }
+
+        /// <summary>Every kept picture but this one goes (none: all of them).</summary>
+        public static void Prune(string keep)
+        {
+            try
+            {
+                if (!Directory.Exists(Dir)) return;
+                foreach (string f in Directory.GetFiles(Dir, "sky-*"))
+                {
+                    string name = Path.GetFileName(f);
+                    if (!string.IsNullOrEmpty(keep) && name.StartsWith("sky-" + keep + ".", StringComparison.Ordinal)) continue;
+                    try { File.Delete(f); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        // A photo the camera held on its side says so (EXIF orientation); turned upright here, as a viewer shows it
+        private static void Upright(Image img)
+        {
+            const int Orientation = 0x0112;
+            if (Array.IndexOf(img.PropertyIdList, Orientation) < 0) return;
+            var prop = img.GetPropertyItem(Orientation);
+            if (prop.Value == null || prop.Value.Length < 1) return;
+            RotateFlipType t;
+            switch (prop.Value[0])
+            {
+                case 2: t = RotateFlipType.RotateNoneFlipX; break;
+                case 3: t = RotateFlipType.Rotate180FlipNone; break;
+                case 4: t = RotateFlipType.Rotate180FlipX; break;
+                case 5: t = RotateFlipType.Rotate90FlipX; break;
+                case 6: t = RotateFlipType.Rotate90FlipNone; break;
+                case 7: t = RotateFlipType.Rotate270FlipX; break;
+                case 8: t = RotateFlipType.Rotate270FlipNone; break;
+                default: return;
+            }
+            img.RotateFlip(t);
+            img.RemovePropertyItem(Orientation);
+        }
+
+        // whether any pixel is less than opaque
+        private static bool SeeThrough(Bitmap bmp)
+        {
+            var r = new Rectangle(0, 0, bmp.Width, bmp.Height);
+            var d = bmp.LockBits(r, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                var row = new byte[bmp.Width * 4];
+                for (int y = 0; y < bmp.Height; y++)
+                {
+                    Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), row, 0, row.Length);
+                    for (int i = 3; i < row.Length; i += 4) if (row[i] < 250) return true;
+                }
+                return false;
+            }
+            finally { bmp.UnlockBits(d); }
         }
     }
 
@@ -997,6 +1634,15 @@ namespace LivingEarth
         /// </summary>
         public static string Download(Release r, string dir)
         {
+            return DownloadShowing(r, dir, null);
+        }
+
+        /// <summary>
+        /// The same, telling progress(bytes so far, bytes in all) as it goes: the settings window shows it. A name of its
+        /// own, not an overload: the tests find these methods by name.
+        /// </summary>
+        public static string DownloadShowing(Release r, string dir, Action<long, long> progress)
+        {
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, r.FileName), part = file + ".part";
             try
@@ -1017,6 +1663,7 @@ namespace LivingEarth
                         total += n;
                         if (total > r.Size) throw new InvalidDataException("the download is larger than GitHub says the file is");
                         dst.Write(buf, 0, n);
+                        if (progress != null) progress(total, r.Size);
                     }
                 }
                 string why = Verify(part, r);
@@ -1127,6 +1774,9 @@ namespace LivingEarth
         {
             return "--updated-from=\"" + exe + "\"" + (atSignIn ? " --startup" : "") + (locked ? " --locked" : "");
         }
+
+        /// <summary>Added to HandoverArgs when the update was asked for in the settings window: the new exe opens it again.</summary>
+        public const string ReopenArg = " --show-setup";
 
         /// <summary>
         /// In the new exe, after it took over: the old exe goes (the one moved aside, or the one with the old version in
@@ -1288,6 +1938,14 @@ namespace LivingEarth
         private readonly EventWaitHandle showEvent, exitEvent;
         private readonly RegisteredWaitHandle showWait, exitWait;
         private string pageTitle; // what Edge's window said last: the page puts its news there ("LE ready …")
+        // arranging the clock, the weather panel and the sky picture (ArrangeWindow): the pointer handed to the page
+        private ArrangeWindow arrangeWindow;
+        private System.Windows.Forms.Timer arrangeTimer;
+        private PageLayout pageLayout;
+        private int arrangeReset, arrangeWheel;
+        private bool arrangeHasPointer, arrangeDown, minimizedAll;
+        private PointF arrangeAt;
+        private readonly Stopwatch arrangeSent = Stopwatch.StartNew();
         private readonly int ownPid = Process.GetCurrentProcess().Id;
         private SetupForm setup;
         private bool running, quitting, detecting, toldUnsupported;
@@ -1323,7 +1981,11 @@ namespace LivingEarth
         private readonly bool fromSource;         // next to the source code: git updates it, not this
         private readonly string updateDir;        // the downloads, and what the updater remembers
         private readonly string updatedFrom;      // --updated-from: the exe this one took over from
+        private readonly bool showSetupAfter;     // --show-setup: the update was asked for in the settings window, which opens again
+        private bool updateAskedInWindow;         // the settings window's Check for updates is waiting for the answer
+        private string updatePage;                // a new version that can't go in by itself: the window's button opens its page
         private readonly ToolStripMenuItem updateItem;
+        private SkyForm skyWindow; // the Sky, clock and weather window, while it is open
         private DateTime nextUpdateCheck = DateTime.MaxValue; // set when the wallpaper starts
         private bool checkingUpdate;
 
@@ -1428,6 +2090,7 @@ namespace LivingEarth
                 else if (a.StartsWith("--edge-arg=")) { extraEdgeArgs += " " + a.Substring(11); }
                 else if (a.StartsWith("--updated-from=")) { updatedFrom = a.Substring(15).Trim('"'); silent = true; }
                 else if (a == "--locked") locked = true; // put in while the PC was locked: it still is
+                else if (a == Updater.ReopenArg.Trim()) showSetupAfter = true;
             }
             if (saveSettings) background = new WindowsBackground(Path.Combine(hostDir, "stills"), dataDir, Log);
 
@@ -1439,6 +2102,8 @@ namespace LivingEarth
             statusItem = new ToolStripMenuItem("Starting...") { Enabled = false };
             var settingsItem = new ToolStripMenuItem("Settings...", null, delegate { ShowSetup(); });
             settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold);
+            var skyItem = new ToolStripMenuItem("Sky picture, clock and weather...", null, delegate { ShowSky(); });
+            var arrangeItem = new ToolStripMenuItem("Arrange the clock, weather and sky picture...", null, delegate { Arrange(); });
             demoItem = new ToolStripMenuItem("Play the demo: a year in two minutes", null, delegate { SetDemo(!demo); });
             desktopItem = ModeItem("Animate only on the empty desktop (lightest)", RestMode.Desktop);
             maximizedItem = ModeItem("Animate unless a window is maximized", RestMode.Maximized);
@@ -1452,7 +2117,7 @@ namespace LivingEarth
             }) { Visible = CanUpdate };
             menu.Items.AddRange(new ToolStripItem[]
             {
-                statusItem, new ToolStripSeparator(), settingsItem, demoItem, new ToolStripSeparator(), desktopItem, maximizedItem, pausedItem,
+                statusItem, new ToolStripSeparator(), settingsItem, skyItem, arrangeItem, demoItem, new ToolStripSeparator(), desktopItem, maximizedItem, pausedItem,
                 new ToolStripSeparator(), startupItem, updateItem, aboutItem, new ToolStripMenuItem("Exit (back to the normal wallpaper)", null, delegate { Quit(); })
             });
             tray = new NotifyIcon { Icon = AppIcon, Text = "Living Earth Himalaya", ContextMenuStrip = menu, Visible = false };
@@ -1504,7 +2169,16 @@ namespace LivingEarth
                     if (quitting) return;
                 }
                 if (atSignIn) StartWhenSettled();
-                else if (silent) StartWallpaper();
+                else if (silent)
+                {
+                    StartWallpaper();
+                    if (showSetupAfter && updatedFrom != null && !quitting)
+                    {
+                        // the update was asked for in the settings window: it comes back, and says what happened
+                        ShowSetup();
+                        WindowUpdate("Updated to " + AboutForm.VersionText, "Living Earth Himalaya is now version " + AboutForm.VersionText + ".", false, false);
+                    }
+                }
                 else ShowSetup();
             }));
         }
@@ -1519,10 +2193,276 @@ namespace LivingEarth
                 setup.Activate();
                 return;
             }
+            updatePage = null; // a new window checks afresh
             setup = new SetupForm(settings.Copy(), StartsWithWindows(), Path.Combine(hostDir, "banner.jpg"));
             setup.FormClosed += OnSetupClosed;
+            setup.CheckUpdatesClicked += delegate { CheckUpdatesFromWindow(); };
+            setup.SkyClicked += delegate { ShowSky(); };
             setup.Show();
             setup.Activate();
+            if (checkingUpdate && updateAskedInWindow) WindowUpdate("Checking...", "Looking on GitHub for a new version.", true, false);
+            else if (ready != null && CanUpdate)
+                WindowUpdate("Update to " + ready.Text, "Version " + ready.Text + " is downloaded and checked. Click to put it in now: the wallpaper starts again.", false, true);
+        }
+
+        // ------------------------------------------------------------------ arranging on the desktop
+        // From the tray and the Sky, clock and weather window. The windows in front go down (as Win+M) so the desktop
+        // shows, and come back after. The page decides what moves where (widgets.js); this hands it the pointer.
+        private void Arrange()
+        {
+            if (quitting) return;
+            if (arrangeWindow != null && !arrangeWindow.IsDisposed)
+            {
+                arrangeWindow.Activate();
+                return;
+            }
+            if (!attached || wallpaper == IntPtr.Zero)
+            {
+                MessageBox.Show("The wallpaper is still starting. Try again in a moment.", "Living Earth Himalaya", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            minimizedAll = ShellCall("MinimizeAll");
+            var w = new ArrangeWindow(SystemInformation.VirtualScreen);
+            arrangeWindow = w;
+            arrangeHasPointer = false;
+            w.OverSomething = OverSomething;
+            w.Pointer += ArrangePointer;
+            w.Wheel += delegate(int n)
+            {
+                arrangeWheel += n;
+                SendArrange(true);
+            };
+            w.PutBack += delegate
+            {
+                arrangeReset++;
+                SendArrange(true);
+            };
+            w.Finish += delegate { EndArrange(); };
+            w.FormClosed += delegate { if (arrangeWindow == w) EndArrange(); };
+            arrangeTimer = new System.Windows.Forms.Timer { Interval = 40 };
+            arrangeTimer.Tick += delegate { WatchPageTitle(); };
+            arrangeTimer.Start();
+            ApplyPace(DateTime.UtcNow);
+            // after the windows have gone down
+            var later = new System.Windows.Forms.Timer { Interval = minimizedAll ? 450 : 10 };
+            later.Tick += delegate
+            {
+                later.Stop();
+                later.Dispose();
+                if (arrangeWindow != w || w.IsDisposed) return;
+                w.Show();
+                w.Activate();
+            };
+            later.Start();
+            Log("arranging the clock, the weather panel and the sky picture");
+        }
+
+        private void EndArrange()
+        {
+            var w = arrangeWindow;
+            if (w == null) return;
+            WatchPageTitle(); // the last places
+            arrangeWindow = null;
+            if (arrangeTimer != null)
+            {
+                arrangeTimer.Stop();
+                arrangeTimer.Dispose();
+                arrangeTimer = null;
+            }
+            arrangeHasPointer = false;
+            if (!w.IsDisposed) w.Close();
+            if (skyWindow != null && !skyWindow.IsDisposed) skyWindow.TakePlaces(settings.Sky, settings.Clock, settings.Dash);
+            SaveSettings();
+            ApplyPace(DateTime.UtcNow);
+            if (minimizedAll) ShellCall("UndoMinimizeALL");
+            minimizedAll = false;
+            Log("arranged: clock at " + Pct(settings.Clock.X) + ", " + Pct(settings.Clock.Y) + "; panel " +
+                (double.IsNaN(settings.Dash.X) ? "in its corner" : "at " + Pct(settings.Dash.X) + ", " + Pct(settings.Dash.Y)));
+        }
+
+        private static string Pct(double v) { return Math.Round(v * 100).ToString(CultureInfo.InvariantCulture) + "%"; }
+
+        /** What state.js tells the page while arranging (widgets.js hostPointer). */
+        private string ArrangeJs()
+        {
+            var b = new StringBuilder("{ on: true, reset: ").Append(arrangeReset.ToString(CultureInfo.InvariantCulture))
+                .Append(", wheel: ").Append(arrangeWheel.ToString(CultureInfo.InvariantCulture));
+            if (arrangeHasPointer)
+                b.Append(", px: ").Append(arrangeAt.X.ToString("0.#", CultureInfo.InvariantCulture))
+                 .Append(", py: ").Append(arrangeAt.Y.ToString("0.#", CultureInfo.InvariantCulture))
+                 .Append(", down: ").Append(arrangeDown ? "true" : "false");
+            return b.Append(" }").ToString();
+        }
+
+        private void ArrangePointer(Point screen, bool down)
+        {
+            PageLayout l = pageLayout ?? new PageLayout();
+            arrangeAt = l.ToPage(screen, ArrangeScreens());
+            bool changed = down != arrangeDown;
+            arrangeDown = down;
+            arrangeHasPointer = true;
+            SendArrange(changed);
+        }
+
+        /** The screens the wallpaper covers, as the arrange window was made for them. */
+        private Rectangle ArrangeScreens()
+        {
+            return arrangeWindow != null && !arrangeWindow.IsDisposed ? arrangeWindow.Bounds : SystemInformation.VirtualScreen;
+        }
+
+        /** Writes state.js for the page: at most every 15 ms while moving, always when the button goes down or up. */
+        private void SendArrange(bool now)
+        {
+            if (!now && arrangeSent.ElapsedMilliseconds < 15) return;
+            arrangeSent.Restart();
+            WriteState(DecidePace(DateTime.UtcNow));
+        }
+
+        private bool OverSomething(Point screen)
+        {
+            PageLayout l = pageLayout;
+            if (l == null) return false;
+            PointF p = l.ToPage(screen, ArrangeScreens());
+            var at = new Point((int)p.X, (int)p.Y);
+            return l.Clock.Contains(at) || l.Panel.Contains(at);
+        }
+
+        /** Where the page says they are now: kept, and saved when arranging ends. */
+        private void TakeLayout(PageLayout l)
+        {
+            pageLayout = l;
+            if (!double.IsNaN(l.ClockX) && !double.IsNaN(l.ClockY))
+            {
+                settings.Clock.X = l.ClockX;
+                settings.Clock.Y = l.ClockY;
+            }
+            if (l.HasPanel)
+            {
+                settings.Dash.X = l.PanelX;
+                settings.Dash.Y = double.IsNaN(l.PanelX) ? double.NaN : l.PanelY;
+            }
+            if (l.HasPicture)
+            {
+                settings.Sky.X = l.PicX;
+                settings.Sky.Y = l.PicY;
+                settings.Sky.Zoom = l.PicZoom;
+            }
+        }
+
+        /** Shell.Application's MinimizeAll (Win+M) and UndoMinimizeALL. */
+        private static bool ShellCall(string method)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Shell.Application");
+                if (t == null) return false;
+                object shell = Activator.CreateInstance(t);
+                try
+                {
+                    t.InvokeMember(method, BindingFlags.InvokeMethod, null, shell, null);
+                    return true;
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(shell);
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // ------------------------------------------------------------------ the Sky, clock and weather window
+        // Changes show on the wallpaper as they are made: each one goes to state.js at once, and the wallpaper animates
+        // while the window is open (DecidePace). Closing it keeps what is there, and only the picture in use is kept.
+        private void ShowSky()
+        {
+            if (quitting) return;
+            if (skyWindow != null && !skyWindow.IsDisposed)
+            {
+                if (skyWindow.WindowState == FormWindowState.Minimized) skyWindow.WindowState = FormWindowState.Normal;
+                skyWindow.Activate();
+                return;
+            }
+            var form = new SkyForm(settings.Sky.Copy(), settings.Clock.Copy(), settings.Dash.Copy());
+            skyWindow = form;
+            form.ArrangeClicked += delegate { Arrange(); };
+            form.Changed += delegate
+            {
+                settings.Sky = form.Look.Copy();
+                settings.Clock = form.Clock.Copy();
+                settings.Dash = form.Dash.Copy();
+                if (running && !quitting) ApplyPace(DateTime.UtcNow);
+            };
+            form.FormClosed += delegate
+            {
+                skyWindow = null;
+                settings.Sky = form.Look.Copy();
+                settings.Clock = form.Clock.Copy();
+                settings.Dash = form.Dash.Copy();
+                if (quitting) return;
+                SaveSettings();
+                SkyStore.Prune(settings.Sky.Id);
+                Log("sky picture: " + (settings.Sky.Id.Length == 0 ? "none" : settings.Sky.On ? "shown" : "chosen, not shown"));
+                if (running) ApplyPace(DateTime.UtcNow);
+            };
+            form.Show();
+            form.Activate();
+            if (running) ApplyPace(DateTime.UtcNow);
+        }
+
+        /// <summary>The sky picture as state.js gives it to the page: none when its file is gone.</summary>
+        private string SkyJs()
+        {
+            SkyLook look = settings.Sky;
+            if (!SkyStore.Has(look.Id))
+            {
+                look = look.Copy();
+                look.Id = "";
+                return look.Js("");
+            }
+            return look.Js(SkyStore.ScriptUrl(look.Id));
+        }
+
+        // ------------------------------------------------------------------ Check for updates, in the settings window
+        // The same as the tray's: look on GitHub, download and check the new version, and put it in at once. Its button
+        // shows how far it has got; the new version opens the window again and says it is there.
+        private void CheckUpdatesFromWindow()
+        {
+            if (!CanUpdate)
+            {
+                WindowUpdate("Updates are off here", fromSource
+                    ? "This copy runs next to the source code, so it doesn't update itself: git does that.\nThe exe downloaded from GitHub updates itself."
+                    : "A test run doesn't update itself.", false, false);
+                return;
+            }
+            if (updatePage != null)
+            {
+                // a new version that can't go in by itself: its page, to download it by hand
+                try { Process.Start(updatePage); }
+                catch (Exception) { }
+                return;
+            }
+            updateAskedInWindow = true;
+            if (ready != null)
+            {
+                string v = ready.Text;
+                WindowUpdate("Starting again...", "Putting in version " + v + ".", true, false);
+                ApplyUpdate("asked from the settings window", false, true);
+                if (!quitting) WindowUpdate("Couldn't update", "Version " + v + " could not be put in. The details are in host.log.", false, false);
+                updateAskedInWindow = false;
+                return;
+            }
+            WindowUpdate("Checking...", "Looking on GitHub for a new version.", true, false);
+            LookForUpdate(true); // when a check is already running, its answer comes here too
+        }
+
+        // The settings window's update button, if the window is open: text, tooltip, whether a step is under way, and
+        // whether the text stays (otherwise it goes back to "Check for updates" after a while)
+        private void WindowUpdate(string text, string tip, bool busy, bool keep)
+        {
+            if (setup != null && !setup.IsDisposed) setup.SetUpdateState(text, tip, busy, keep);
         }
 
         private void OnSetupClosed(object sender, FormClosedEventArgs e)
@@ -1537,6 +2477,11 @@ namespace LivingEarth
             }
             bool hadBackground = settings.WindowsBackground;
             string hadDevice = settings.Device;
+            form.Result.Sky = settings.Sky; // the sky window's, which may have changed them while this one was open
+            form.Result.Clock = settings.Clock;
+            form.Result.Dash = settings.Dash;
+            // a corner chosen: the panel goes there, from wherever it was dragged to
+            if (form.Result.Corner != settings.Corner) settings.Dash.X = settings.Dash.Y = double.NaN;
             settings = form.Result;
             if (form.DetectedNow) nextDetect = DateTime.UtcNow.AddMinutes(30);
             SaveSettings();
@@ -1546,7 +2491,7 @@ namespace LivingEarth
             Log("settings: " + settings.Mode + ", quality " + settings.Quality + ", draw with " + settings.Device + ", " +
                 (p == null ? "default place" : p.Detail + (settings.AutoLocation ? " (automatic)" : " (chosen)")) +
                 ", road " + (settings.Road ? "on, " + settings.Traffic + " traffic" : "off") + ", birds " + (settings.Birds ? "on" : "off") +
-                ", leaves " + (settings.Leaves ? "on" : "off") + ", tree " + (settings.Tree ? "on" : "off") +
+                ", leaves " + (settings.Leaves ? "on" : "off") + ", tree " + (settings.Tree ? "on" : "off") + ", rock " + (settings.Rock ? "on" : "off") +
                 ", mist " + (settings.Mist ? "on" : "off") + ", peak clouds " + (settings.Banners ? "on" : "off") + ", smoke " + (settings.Smoke ? "on" : "off") +
                 ", fires " + (settings.Fires ? "on" : "off") + ", village lights " + (settings.Lights ? "on" : "off") +
                 ", shooting stars " + (settings.Stars ? "on" : "off") +
@@ -1554,6 +2499,7 @@ namespace LivingEarth
                 ", rainbow " + (settings.Rainbow ? "on" : "off") +
                 ", prayer flags " + (settings.Flags ? "on" : "off") +
                 ", grazing animals " + (settings.Animals ? "on" : "off") +
+                ", paragliders " + (settings.Paragliders ? (settings.GliderSize == "real" ? "on, real size" : "on, larger") : "off") +
                 ", panel " + (settings.Panel ? settings.Corner + " " + settings.PanelSize : "hidden") +
                 ", Windows background " + (settings.WindowsBackground ? "on" : "off") +
                 ", airport weather " + (settings.Airport ? "on" : "off") +
@@ -1762,6 +2708,9 @@ namespace LivingEarth
 
         private string DecidePace(DateTime now)
         {
+            // the Sky, clock and weather window is open, or things are being arranged: what changes is seen as it changes
+            if (skyWindow != null && !skyWindow.IsDisposed && !locked) return Live;
+            if (arrangeWindow != null && !locked) return Live;
             RestMode mode = settings.Mode;
             bool held = locked || now < quietUntil;
             bool slow = now < busyUntil || now < gentleUntil;
@@ -1989,9 +2938,11 @@ namespace LivingEarth
                 js.Append(", { quality: ").Append(Js(PageQuality()));
                 js.Append(", road: ").Append(settings.Road ? "true" : "false");
                 js.Append(", traffic: ").Append(Js(settings.Traffic));
+                js.Append(", air: ").Append(Js(settings.AirTraffic));
                 js.Append(", birds: ").Append(settings.Birds ? "true" : "false");
                 js.Append(", leaves: ").Append(settings.Leaves ? "true" : "false");
                 js.Append(", tree: ").Append(settings.Tree ? "true" : "false");
+                js.Append(", rock: ").Append(settings.Rock ? "true" : "false");
                 js.Append(", mist: ").Append(settings.Mist ? "true" : "false");
                 js.Append(", banners: ").Append(settings.Banners ? "true" : "false");
                 js.Append(", demo: ").Append(demo ? "true" : "false");
@@ -2003,9 +2954,16 @@ namespace LivingEarth
                 js.Append(", rainbow: ").Append(settings.Rainbow ? "true" : "false");
                 js.Append(", flags: ").Append(settings.Flags ? "true" : "false");
                 js.Append(", animals: ").Append(settings.Animals ? "true" : "false");
+                js.Append(", paragliders: ").Append(settings.Paragliders ? "true" : "false");
+                js.Append(", gliders: ").Append(Js(settings.GliderSize));
                 js.Append(", panel: ").Append(settings.Panel ? "true" : "false");
                 js.Append(", corner: ").Append(Js(settings.Corner));
                 js.Append(", panelSize: ").Append(Js(settings.PanelSize));
+                js.Append(", sky: ").Append(SkyJs());
+                js.Append(", clock: ").Append(settings.Clock.Js());
+                js.Append(", dash: ").Append(settings.Dash.Js());
+                js.Append(", screens: ").Append(ScreensNow(false));
+                if (arrangeWindow != null) js.Append(", arrange: ").Append(ArrangeJs());
                 Place p = settings.Current;
                 if (p != null)
                     js.Append(", place: { lat: ").Append(Locator.F(p.Lat)).Append(", lon: ").Append(Locator.F(p.Lon))
@@ -2047,6 +3005,67 @@ namespace LivingEarth
             return b.Append('\'').ToString();
         }
 
+        /**
+         * How much of the bottom of the desktop the taskbar covers, in screen pixels: the most on any screen (Windows 11
+         * shows it on each). The road keeps clear of it. A taskbar at the side or the top covers none of the bottom.
+         */
+        internal static int TaskbarPixels()
+        {
+            int most = 0;
+            Rectangle vs = SystemInformation.VirtualScreen;
+            foreach (Screen sc in Screen.AllScreens)
+            {
+                // only a screen whose bottom is the bottom of the picture
+                if (sc.Bounds.Bottom < vs.Bottom - 2) continue;
+                most = Math.Max(most, sc.Bounds.Bottom - sc.WorkingArea.Bottom);
+            }
+            return Math.Min(most, 400);
+        }
+
+        /**
+         * Where the screens are, for the page (src/services/screens.js): the box round them all, which the wallpaper's
+         * window covers, and in it each screen, the part of it its taskbar leaves, and whether it is Windows' main one;
+         * screen pixels from the box's top left. A landscape screen beside a portrait one leaves part of the box on no
+         * screen: the page frames the scene on the screens themselves and draws nothing there. For the address
+         * (url): "3000x1920_0.0.1920.1080.0.0.1920.1032.1_1920.0.1080.1920.1920.0.1080.1872.0"; for state.js an object.
+         */
+        internal static string ScreensSpec(Rectangle vs, Rectangle[] bounds, Rectangle[] work, bool[] primary, bool url)
+        {
+            var b = new StringBuilder();
+            if (url) b.Append(vs.Width).Append('x').Append(vs.Height);
+            else b.Append("{ w: ").Append(vs.Width).Append(", h: ").Append(vs.Height).Append(", list: [");
+            for (int i = 0; i < bounds.Length; i++)
+            {
+                Rectangle s = bounds[i], k = work[i];
+                int[] v = { s.X - vs.X, s.Y - vs.Y, s.Width, s.Height, k.X - vs.X, k.Y - vs.Y, k.Width, k.Height, primary[i] ? 1 : 0 };
+                if (url) b.Append('_');
+                else b.Append(i == 0 ? "[" : ", [");
+                for (int j = 0; j < v.Length; j++)
+                {
+                    if (j > 0) b.Append(url ? "." : ", ");
+                    b.Append(v[j].ToString(CultureInfo.InvariantCulture));
+                }
+                if (!url) b.Append(']');
+            }
+            if (!url) b.Append("] }");
+            return b.ToString();
+        }
+
+        private static string ScreensNow(bool url)
+        {
+            Screen[] all = Screen.AllScreens;
+            var bounds = new Rectangle[all.Length];
+            var work = new Rectangle[all.Length];
+            var primary = new bool[all.Length];
+            for (int i = 0; i < all.Length; i++)
+            {
+                bounds[i] = all[i].Bounds;
+                work[i] = all[i].WorkingArea;
+                primary[i] = all[i].Primary;
+            }
+            return ScreensSpec(SystemInformation.VirtualScreen, bounds, work, primary, url);
+        }
+
         // Drawing on the processor is always the lightest quality: the page sets it, and state.js must not undo that
         private string PageQuality()
         {
@@ -2067,9 +3086,13 @@ namespace LivingEarth
             q.Append("&still=").Append(WindowsBackground.StillFor(DateTime.UtcNow, sp != null ? sp.Lat : 23.7104, sp != null ? sp.Lon : 90.4074));
             if (!settings.Road) q.Append("&road=0");
             q.Append("&traffic=").Append(settings.Traffic);
+            q.Append("&air=").Append(settings.AirTraffic);
             if (!settings.Birds) q.Append("&birds=0");
             if (!settings.Leaves) q.Append("&leaves=0");
             if (!settings.Tree) q.Append("&tree=0");
+            if (!settings.Rock) q.Append("&rock=0");
+            q.Append("&taskbar=").Append(TaskbarPixels());
+            q.Append("&screens=").Append(ScreensNow(true));
             if (!settings.Mist) q.Append("&mist=0");
             if (!settings.Banners) q.Append("&banners=0");
             if (!settings.Smoke) q.Append("&smoke=0");
@@ -2080,6 +3103,8 @@ namespace LivingEarth
             if (!settings.Rainbow) q.Append("&rainbow=0");
             if (!settings.Flags) q.Append("&flags=0");
             if (!settings.Animals) q.Append("&animals=0");
+            if (!settings.Paragliders) q.Append("&paragliders=0");
+            if (settings.GliderSize == "real") q.Append("&gliders=real");
             if (!settings.Panel) q.Append("&panel=0");
             q.Append("&corner=").Append(settings.Corner);
             q.Append("&panelsize=").Append(settings.PanelSize);
@@ -2407,6 +3432,12 @@ namespace LivingEarth
             string t = Native.WindowText(wallpaper);
             if (t == pageTitle) return;
             pageTitle = t;
+            PageLayout layout = PageLayout.Parse(t);
+            if (layout != null)
+            {
+                TakeLayout(layout);
+                return;
+            }
             string news = PageNews(t);
             if (news == null) return;
             long user, kernel;
@@ -2904,7 +3935,26 @@ namespace LivingEarth
                 {
                     r = Updater.Pick(Updater.Latest(), Updater.Current);
                     writable = r != null && Updater.CanWrite(exeDir);
-                    if (writable && r.Text != failed) file = Updater.Download(r, dir);
+                    if (writable && r.Text != failed)
+                    {
+                        string version = r.Text;
+                        int shown = -1;
+                        // the settings window's button follows the download, a percent at a time
+                        file = Updater.DownloadShowing(r, dir, delegate(long got, long all)
+                        {
+                            int pct = all > 0 ? (int)Math.Min(100, got * 100 / all) : 0;
+                            if (pct == shown) return;
+                            shown = pct;
+                            try
+                            {
+                                invoker.BeginInvoke(new MethodInvoker(delegate
+                                {
+                                    if (updateAskedInWindow) WindowUpdate("Downloading " + pct + " %", "Downloading version " + version + " from GitHub.", true, false);
+                                }));
+                            }
+                            catch (InvalidOperationException) { }
+                        });
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -2919,26 +3969,38 @@ namespace LivingEarth
         {
             checkingUpdate = false;
             if (quitting) return;
+            // asked in the settings window: the answer goes on its button, not in a message by the tray icon
+            bool inWindow = updateAskedInWindow && setup != null && !setup.IsDisposed;
+            updateAskedInWindow = false;
+            if (inWindow) asked = true;
             if (error != null)
             {
                 Log("update: " + (r == null ? "could not look on GitHub: " : "version " + r.Text + " did not download right: ") + error);
                 nextUpdateCheck = DateTime.UtcNow.AddHours(UpdateRetryHours);
-                if (asked)
-                    Tell(r == null ? "Could not reach GitHub to look for a new version. Check the internet connection, then try again."
-                                   : "Version " + r.Text + " did not download right. It will try again later.", ToolTipIcon.Warning, null);
+                string say = r == null ? "Could not reach GitHub to look for a new version. Check the internet connection, then try again."
+                                       : "Version " + r.Text + " did not download right. It will try again later.";
+                if (inWindow) WindowUpdate(r == null ? "Couldn't reach GitHub" : "Download failed", say, false, false);
+                else if (asked) Tell(say, ToolTipIcon.Warning, null);
                 return;
             }
             if (r == null)
             {
                 Log("update: " + AboutForm.VersionText + " is the latest version");
-                if (asked) Tell("This is the latest version, " + AboutForm.VersionText + ".", ToolTipIcon.Info, null);
+                if (inWindow) WindowUpdate("Up to date (" + AboutForm.VersionText + ")", "This is the latest version, " + AboutForm.VersionText + ".", false, false);
+                else if (asked) Tell("This is the latest version, " + AboutForm.VersionText + ".", ToolTipIcon.Info, null);
                 return;
             }
             if (file == null)
             {
                 Log("update: version " + r.Text + " is out, and it does not go in by itself: " +
                     (writable ? "it did not start here before" : "this folder can't be written to: " + exeDir));
-                if (asked || Updater.Remember(updateDir, "told") != r.Text)
+                if (inWindow)
+                {
+                    updatePage = r.Page;
+                    WindowUpdate("Get version " + r.Text, "Version " + r.Text + " is out, and it can't go in by itself here" +
+                        (writable ? "." : ": this folder can't be written to.") + "\nClick to open its page and download it.", false, true);
+                }
+                else if (asked || Updater.Remember(updateDir, "told") != r.Text)
                 {
                     Updater.Remember(updateDir, "told", r.Text);
                     Tell("Version " + r.Text + " is out. Click here to download it from GitHub.", ToolTipIcon.Info, r.Page);
@@ -2950,11 +4012,23 @@ namespace LivingEarth
             updateItem.Text = "Update to version " + r.Text + " now";
             Log("update: version " + r.Text + " downloaded and checked" + (asked ? "" :
                 "; it goes in when the PC is locked, after " + UpdateIdleMinutes + " minutes without use, or at the next sign-in"));
-            if (asked) ApplyUpdate("asked from the tray", false);
+            if (inWindow)
+            {
+                WindowUpdate("Starting again...", "Version " + r.Text + " is downloaded and checked. Putting it in now.", true, false);
+                ApplyUpdate("asked from the settings window", false, true);
+                if (!quitting) WindowUpdate("Couldn't update", "Version " + r.Text + " could not be put in. The details are in host.log.", false, false);
+            }
+            else if (asked) ApplyUpdate("asked from the tray", false);
         }
 
         // The new exe goes in place of this one and starts; it waits for this one to close, then carries on.
         private void ApplyUpdate(string why, bool atSignIn)
+        {
+            ApplyUpdate(why, atSignIn, false);
+        }
+
+        // showSetup: asked for in the settings window, so the new version opens it again
+        private void ApplyUpdate(string why, bool atSignIn, bool showSetup)
         {
             Updater.Release r = ready;
             string file = readyFile, exe = Application.ExecutablePath;
@@ -2978,7 +4052,7 @@ namespace LivingEarth
             try
             {
                 Updater.Remember(updateDir, "handover", r.Text);
-                Process.Start(new ProcessStartInfo(target, Updater.HandoverArgs(exe, atSignIn, locked))
+                Process.Start(new ProcessStartInfo(target, Updater.HandoverArgs(exe, atSignIn, locked) + (showSetup ? Updater.ReopenArg : ""))
                 {
                     UseShellExecute = false,
                     WorkingDirectory = Path.GetDirectoryName(target)
@@ -3063,6 +4137,506 @@ namespace LivingEarth
                 g.FillPolygon(rock, new[] { new Point(4, 25), new Point(14, 8), new Point(19, 16), new Point(22, 12), new Point(29, 25) });
                 return Icon.FromHandle(bmp.GetHicon());
             }
+        }
+    }
+
+    // ====================================================================== the Sky, clock and weather window
+    /// <summary>
+    /// Your own picture in the sky and how it shows, and the clock in the sky. Every change shows on the wallpaper at once: Changed tells the app,
+    /// which passes it on (state.js), and the wallpaper animates while this window is open so you see it. While a
+    /// slider is held the window turns see-through, so the wallpaper behind it shows. Undo puts back what was there when
+    /// the window opened; closing it keeps what is there.
+    /// </summary>
+    public sealed class SkyForm : Form
+    {
+        private const int W = 600, Pad = 20, LabelW = 160, ValueW = 64;
+        private static readonly Color Soft = Color.FromArgb(96, 96, 96);
+        private readonly SkyLook start;
+        private SkyLook look;
+        private readonly ClockLook clockStart;
+        private ClockLook clock;
+        private readonly DashLook dashStart;
+        private DashLook dash;
+        private readonly List<Control> needNeon = new List<Control>();
+        private List<Control> group; // the controls being made go in it: enabled with a picture, or with the clock on
+        private readonly List<Control> needClock = new List<Control>();
+        private readonly TabControl tabs;
+        private bool quiet; // the controls are being set from look: not a change of yours
+        private readonly PictureBox thumb;
+        private string thumbId;
+        private readonly Label picName;
+        private readonly CheckBox onBox;
+        private readonly Button chooseButton, removeButton;
+        private readonly List<Action> fills = new List<Action>(); // each control, set from look
+        private readonly List<Control> needPicture = new List<Control>();
+        private readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000 };
+        private TrackBar opacityBar; // the tests find it
+
+        /// <summary>A change was made: Look is what to show now.</summary>
+        public event EventHandler Changed;
+        /// <summary>"Arrange on the desktop..." was clicked.</summary>
+        public event EventHandler ArrangeClicked;
+
+        /// <summary>Where arranging on the desktop put the picture, the clock and the panel: here too, also for Undo.</summary>
+        public void TakePlaces(SkyLook sky, ClockLook c, DashLook d)
+        {
+            foreach (SkyLook l in new[] { look, start }) { l.X = sky.X; l.Y = sky.Y; l.Zoom = sky.Zoom; }
+            foreach (ClockLook l in new[] { clock, clockStart }) { l.X = c.X; l.Y = c.Y; }
+            foreach (DashLook l in new[] { dash, dashStart }) { l.X = d.X; l.Y = d.Y; }
+            Fill();
+        }
+        public SkyLook Look { get { return look; } }
+        public ClockLook Clock { get { return clock; } }
+        public DashLook Dash { get { return dash; } }
+        /// <summary>Keeps a chosen picture and gives its id (SkyStore.Keep): the tests put their own.</summary>
+        public Func<string, string> Keep = SkyStore.Keep;
+
+        public SkyForm(SkyLook now, ClockLook clockNow, DashLook dashNow)
+        {
+            start = now.Copy();
+            look = now.Copy();
+            clockStart = clockNow.Copy();
+            clock = clockNow.Copy();
+            dashStart = dashNow.Copy();
+            dash = dashNow.Copy();
+            group = needPicture;
+            SuspendLayout();
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            Font = new Font("Segoe UI", 9F);
+            BackColor = Color.White;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            Text = "Sky picture, clock and weather - Living Earth Himalaya";
+            Icon = Host.AppIcon;
+            FormClosed += delegate
+            {
+                tips.Dispose();
+                if (thumb.Image != null) thumb.Image.Dispose();
+            };
+
+            tabs = new TabControl { Location = new Point(8, 8), Width = W - 16 };
+            var page = new TabPage("Sky picture") { BackColor = Color.White };
+            tabs.TabPages.Add(page);
+            Controls.Add(tabs);
+            int y = 12;
+
+            // ---- the picture
+            thumb = new PictureBox
+            {
+                Location = new Point(Pad, y), Size = new Size(208, 117), BorderStyle = BorderStyle.FixedSingle,
+                SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(214, 226, 238)
+            };
+            page.Controls.Add(thumb);
+            // a click on it chooses one too, and a picture dropped on the window (from Explorer) is taken as chosen
+            thumb.Cursor = Cursors.Hand;
+            thumb.Click += delegate { Choose(); };
+            tips.SetToolTip(thumb, "Click to choose a picture, or drop one here from Explorer");
+            foreach (Control c in new Control[] { this, tabs, page, thumb }) TakeDrops(c);
+            int bx = Pad + 224;
+            chooseButton = MakeButton(page, "Choose a picture...", bx, y, 160);
+            chooseButton.Click += delegate { Choose(); };
+            tips.SetToolTip(chooseButton, "A picture from this PC (PNG, JPEG, BMP or GIF). You can also drop one on this window.");
+            removeButton = MakeButton(page, "Remove", bx + 168, y, 96);
+            removeButton.Click += delegate
+            {
+                look.Id = "";
+                look.Name = "";
+                Fill();
+                OnChanged();
+            };
+            picName = new Label { Location = new Point(bx, y + 38), Size = new Size(W - 16 - bx - Pad, 40), ForeColor = Soft };
+            page.Controls.Add(picName);
+            onBox = new CheckBox { Text = "Show it in the sky", Location = new Point(bx, y + 86), AutoSize = true };
+            page.Controls.Add(onBox);
+            onBox.CheckedChanged += delegate
+            {
+                if (quiet) return;
+                look.On = onBox.Checked;
+                OnChanged();
+            };
+            fills.Add(delegate { onBox.Checked = look.On; });
+            needPicture.Add(onBox);
+            y += 130;
+
+            // ---- how it goes with the sky
+            opacityBar = Slider(page, "Opacity", y, 0, 100, 100, () => look.Opacity, v => look.Opacity = v, Pct,
+                "How much of the picture shows, and how much of the real sky through it. 100 %: only the picture where the sky is.");
+            y += 36;
+            Choice(page, "Light", y, new[] { "In the sky's light (looks real)", "As the picture is" }, SkyLook.Lights, () => look.Light, v => look.Light = v,
+                "In the sky's light: as bright as the sky around it, golden at sunset, dim at night.\nAs the picture is: its own colours, at any hour.");
+            y += 32;
+            Choice(page, "Blend", y, new[] { "Normal", "Glow: adds light (space, aurora)", "Tint: only its colours" }, SkyLook.Blends, () => look.Blend, v => look.Blend = v, null);
+            y += 32;
+            Choice(page, "Show", y, new[] { "Always", "By day", "By night" }, SkyLook.Shows, () => look.Show, v => look.Show = v, null);
+            y += 32;
+            Choice(page, "Fit", y, new[] { "Fill the sky", "All of it, inside the sky", "Stretch to the sky" }, SkyLook.Fits, () => look.Fit, v => look.Fit = v, null);
+            y += 32;
+            Choice(page, "Across the screens", y, new[] { "One picture across them", "The same on each screen" }, SkyLook.Spreads, () => look.Spread, v => look.Spread = v, null);
+            y += 38;
+
+            // ---- where
+            Slider(page, "Zoom", y, 50, 400, 100, () => look.Zoom, v => look.Zoom = v, v => v.ToString("0.00", CultureInfo.InvariantCulture) + " x", null);
+            y += 34;
+            Slider(page, "Left or right", y, -100, 100, 100, () => look.X, v => look.X = v, Signed, "Which part of it shows, when it is wider than the sky");
+            y += 34;
+            Slider(page, "Down or up", y, -100, 100, 100, () => look.Y, v => look.Y = v, Signed, "Which part of it shows, when it is taller than the sky");
+            y += 34;
+            var flip = new CheckBox { Text = "Mirror it", Location = new Point(Pad + LabelW, y), AutoSize = true };
+            page.Controls.Add(flip);
+            flip.CheckedChanged += delegate
+            {
+                if (quiet) return;
+                look.Flip = flip.Checked;
+                OnChanged();
+            };
+            fills.Add(delegate { flip.Checked = look.Flip; });
+            needPicture.Add(flip);
+            y += 30;
+
+            // ---- how it looks
+            Slider(page, "Brightness", y, -100, 100, 100, () => look.Bright, v => look.Bright = v, Signed, null);
+            y += 34;
+            Slider(page, "Contrast", y, 50, 200, 100, () => look.Contrast, v => look.Contrast = v, Pct, null);
+            y += 34;
+            Slider(page, "Colour", y, 0, 200, 100, () => look.Sat, v => look.Sat = v, Pct, "0 %: black and white");
+            y += 34;
+            Slider(page, "Warmth", y, -100, 100, 100, () => look.Warm, v => look.Warm = v, Signed, "Cooler (blue) or warmer (gold)");
+            y += 34;
+            Slider(page, "Softness", y, 0, 100, 100, () => look.Soft, v => look.Soft = v, Pct, "Blurs it, as a sky far away would be");
+            y += 34;
+            Slider(page, "Fade near the mountains", y, 0, 100, 100, () => look.Fade, v => look.Fade = v, Pct,
+                "How far up from the mountains it fades in, so the haze over them stays");
+            y += 38;
+            var note = new Label
+            {
+                Text = "Changes show on the wallpaper at once. Hold a slider and this window turns see-through. " +
+                       "The picture is kept on this PC only (in your user folder).",
+                Location = new Point(Pad, y), Size = new Size(W - 16 - 2 * Pad, 36), ForeColor = Soft
+            };
+            page.Controls.Add(note);
+            y += 44;
+            tabs.Height = y + 30;
+            ClockPage();
+            DashPage();
+
+            // ---- buttons
+            int by = tabs.Bottom + 12;
+            var reset = MakeButton(this, "Reset adjustments", Pad, by, 140);
+            reset.Click += delegate
+            {
+                if (tabs.SelectedIndex == 1) clock.ResetLook();
+                else if (tabs.SelectedIndex == 2) dash.ResetLook();
+                else look.ResetAdjustments();
+                Fill();
+                OnChanged();
+            };
+            tips.SetToolTip(reset, "This page's settings back to how they start. The picture stays, and the clock stays on or off.");
+            var undo = MakeButton(this, "Undo changes", Pad + 148, by, 120);
+            undo.Click += delegate
+            {
+                look = start.Copy();
+                clock = clockStart.Copy();
+                dash = dashStart.Copy();
+                Fill();
+                OnChanged();
+            };
+            tips.SetToolTip(undo, "Back to how it was when this window opened");
+            var arrange = MakeButton(this, "Arrange on the desktop...", Pad + 276, by, 176);
+            arrange.Click += delegate { if (ArrangeClicked != null) ArrangeClicked(this, EventArgs.Empty); };
+            tips.SetToolTip(arrange, "Drag the clock, the weather panel and your sky picture where you want them, on the desktop itself");
+            var done = MakeButton(this, "Done", W - Pad - 100, by, 100);
+            done.Click += delegate { Close(); };
+            AcceptButton = done;
+            ClientSize = new Size(W, by + 28 + 16);
+            ResumeLayout(false);
+            Fill();
+        }
+
+        // ---- the clock in the sky
+        private void ClockPage()
+        {
+            var page = new TabPage("Clock in the sky") { BackColor = Color.White };
+            tabs.TabPages.Add(page);
+            group = new List<Control>(); // shown whatever is set
+            int y = 14;
+            var on = Tick(page, "Show a clock in the sky, to the second", Pad, y, () => clock.On, v => clock.On = v);
+            on.Font = new Font(Font, FontStyle.Bold);
+            y += 36;
+            group = needClock;
+            Choice(page, "Style", y, new[] { "In the sky, behind the peaks", "Neon billboard on the land" }, ClockLook.Styles, () => clock.Style, v => { clock.Style = v; Fill(); },
+                "The neon billboard: a glowing sign on three posts, standing on the land where you put it, lighting the ground at night");
+            y += 34;
+            // Your colour, for the billboard's glow (neon) or the clock in the sky (its colour): one colour, kept for both
+            Action<bool> pickColour = neon =>
+            {
+                using (var dlg = new ColorDialog { FullOpen = true, Color = ColorTranslator.FromHtml(clock.Custom) })
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    clock.Custom = "#" + dlg.Color.R.ToString("x2") + dlg.Color.G.ToString("x2") + dlg.Color.B.ToString("x2");
+                    if (neon) { clock.Neon = "custom"; clock.Style = "billboard"; } // seen at once: it is the billboard's
+                    else clock.Colour = "custom";
+                    Fill();
+                    OnChanged();
+                }
+            };
+            Choice(page, "Billboard glow", y, new[] { "Magenta", "Cyan", "Lime", "Amber", "Red", "Ice", "Your colour" }, ClockLook.Neons, () => clock.Neon, v => clock.Neon = v,
+                "The colour of its neon light: its face, its glow, and its light on the ground");
+            var pickNeon = MakeButton(page, "Choose...", Pad + LabelW + 258, y, 90);
+            pickNeon.Click += delegate { pickColour(true); };
+            tips.SetToolTip(pickNeon, "Any colour for the billboard's neon light");
+            needClock.Add(pickNeon);
+            y += 34;
+            Slider(page, "Billboard turned", y, -45, 45, 1, () => clock.Turn, v => clock.Turn = (int)Math.Round(v),
+                v => Math.Round(v).ToString(CultureInfo.InvariantCulture) + "°", "Which end of it is further off");
+            y += 36;
+            Choice(page, "Hours", y, new[] { "12 hour (9:05 PM)", "24 hour (21:05)" }, new[] { "12", "24" }, () => clock.H24 ? "24" : "12", v => clock.H24 = v == "24", null);
+            y += 34;
+            Tick(page, "Seconds", Pad + LabelW, y, () => clock.Seconds, v => clock.Seconds = v);
+            Tick(page, "The date above it", Pad + LabelW + 120, y, () => clock.Date, v => clock.Date = v);
+            y += 28;
+            var behind = Tick(page, "Behind the mountains: the peaks stand in front of it", Pad + LabelW, y, () => clock.Behind, v => clock.Behind = v);
+            tips.SetToolTip(behind, "Move it down until the peaks cut into it, and it stands among them");
+            y += 36;
+            Slider(page, "Size", y, 40, 260, 1, () => clock.Size, v => clock.Size = (int)Math.Round(v), v => Math.Round(v).ToString(CultureInfo.InvariantCulture) + " px", null);
+            y += 34;
+            Choice(page, "Weight", y, new[] { "Thin", "Light", "Regular", "Bold" }, ClockLook.Weights, () => clock.Weight, v => clock.Weight = v, null);
+            y += 34;
+            Choice(page, "Colour", y, new[] { "Follows the light (looks real)", "White", "Warm", "Your colour" }, ClockLook.Colours, () => clock.Colour, v => clock.Colour = v,
+                "Follows the light: white by day, golden at sunset, a soft cool glow at night, greyer under cloud");
+            var pick = MakeButton(page, "Choose...", Pad + LabelW + 258, y, 90);
+            pick.Click += delegate { pickColour(false); };
+            tips.SetToolTip(pick, "Any colour for the clock in the sky");
+            needClock.Add(pick);
+            y += 36;
+            Slider(page, "Opacity", y, 15, 100, 100, () => clock.Opacity, v => clock.Opacity = v, Pct, null);
+            y += 34;
+            Slider(page, "Left or right", y, 0, 100, 100, () => clock.X, v => clock.X = v, Pct, "With two screens side by side, 0 to 50 % is the left screen");
+            y += 34;
+            Slider(page, "Up or down", y, 0, 100, 100, () => clock.Y, v => clock.Y = v, Pct, null);
+            y += 40;
+            page.Controls.Add(new Label
+            {
+                Text = "It keeps time while you work, as the scene holds still behind your windows, and costs the graphics chip " +
+                       "next to nothing: only the clock is drawn again each second.",
+                Location = new Point(Pad, y), Size = new Size(W - 16 - 2 * Pad, 36), ForeColor = Soft
+            });
+            group = needPicture;
+        }
+
+        // ---- the weather panel: Classic or the neon dashboard
+        private void DashPage()
+        {
+            var page = new TabPage("Weather panel") { BackColor = Color.White };
+            tabs.TabPages.Add(page);
+            group = new List<Control>(); // shown whatever is set
+            int y = 18;
+            Choice(page, "Style", y, new[] { "Classic panel", "Neon weather dashboard" }, DashLook.Styles, () => dash.Style, v => { dash.Style = v; Fill(); },
+                "The neon dashboard: the weather as a TV news weather screen shows it, with the next hours and three days ahead");
+            y += 40;
+            group = needNeon;
+            Choice(page, "Glow colour", y, new[] { "Follows the time of day", "Cyan", "Magenta", "Lime", "Amber", "Ice" }, DashLook.Accents, () => dash.Accent, v => dash.Accent = v,
+                "Follows the time of day: cyan by day, amber when the sun is low, magenta at dusk, ice at night");
+            y += 34;
+            Slider(page, "Opacity", y, 30, 100, 100, () => dash.Opacity, v => dash.Opacity = v, Pct, null);
+            y += 34;
+            Tick(page, "Dimmer at night, so it does not glare in the dark", Pad + LabelW, y, () => dash.DimNight, v => dash.DimNight = v);
+            y += 40;
+            group = new List<Control>();
+            page.Controls.Add(new Label
+            {
+                Text = "Where it sits, how big it is and whether it shows: Settings, Clock and weather panel. It shows the place's " +
+                       "weather now, the next eight hours and three days ahead, and is drawn again only when they change.",
+                Location = new Point(Pad, y), Size = new Size(W - 16 - 2 * Pad, 52), ForeColor = Soft
+            });
+            group = needPicture;
+        }
+
+        private CheckBox Tick(Control parent, string text, int x, int y, Func<bool> get, Action<bool> set)
+        {
+            var box = new CheckBox { Text = text, Location = new Point(x, y), AutoSize = true };
+            parent.Controls.Add(box);
+            fills.Add(delegate { box.Checked = get(); });
+            box.CheckedChanged += delegate
+            {
+                if (quiet) return;
+                set(box.Checked);
+                Fill(); // the clock's own switch enables the rest
+                OnChanged();
+            };
+            group.Add(box);
+            return box;
+        }
+
+        private static string Pct(double v) { return Math.Round(v * 100).ToString(CultureInfo.InvariantCulture) + " %"; }
+
+        private static string Signed(double v)
+        {
+            int i = (int)Math.Round(v * 100);
+            return (i > 0 ? "+" : "") + i.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private void OnChanged()
+        {
+            var h = Changed;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+
+        /// <summary>Every control from look, and the thumbnail.</summary>
+        private void Fill()
+        {
+            quiet = true;
+            try
+            {
+                foreach (Action f in fills) f();
+                bool has = look.Id.Length > 0;
+                foreach (Control c in needPicture) c.Enabled = has;
+                foreach (Control c in needClock) c.Enabled = clock.On;
+                foreach (Control c in needNeon) c.Enabled = dash.Style == "neon";
+                removeButton.Enabled = has;
+                if (thumbId != look.Id)
+                {
+                    if (thumb.Image != null) thumb.Image.Dispose();
+                    thumb.Image = has ? SkyStore.Load(look.Id) : null;
+                    thumbId = look.Id;
+                }
+                picName.Text = has
+                    ? (look.Name.Length > 0 ? look.Name : "Your picture") + (thumb.Image != null ? "\n" + thumb.Image.Width + " x " + thumb.Image.Height : "")
+                    : "No picture yet. A photo of the sky, the stars, clouds or a sunset works best.";
+            }
+            finally { quiet = false; }
+        }
+
+        private void Choose()
+        {
+            using (var dlg = new OpenFileDialog
+            {
+                Title = "A picture for the sky",
+                Filter = "Pictures (PNG, JPEG, BMP, GIF)|*.png;*.jpg;*.jpeg;*.jfif;*.bmp;*.gif|All files|*.*",
+                RestoreDirectory = true
+            })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                Use(dlg.FileName);
+            }
+        }
+
+        /// <summary>A picture file, chosen or dropped: kept (Keep) and shown in the sky at once.</summary>
+        private void Use(string file)
+        {
+            string id;
+            Cursor = Cursors.WaitCursor;
+            try { id = Keep(file); }
+            catch (Exception ex)
+            {
+                Cursor = Cursors.Default;
+                string why = ex is OutOfMemoryException ? "Windows can't read this file as a picture." : ex.Message;
+                MessageBox.Show(this, "That picture can't be used. " + why, "Sky picture", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Cursor = Cursors.Default;
+            look.Id = id;
+            look.Name = Path.GetFileName(file);
+            look.On = true;
+            tabs.SelectedIndex = 0; // where it is set
+            Fill();
+            OnChanged();
+        }
+
+        internal static readonly string[] PictureTypes = { ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif" };
+
+        /// <summary>The one picture file being dragged over the window, or null (none, several, or not a picture).</summary>
+        internal static string DroppedPicture(IDataObject data)
+        {
+            var files = data != null && data.GetDataPresent(DataFormats.FileDrop) ? data.GetData(DataFormats.FileDrop) as string[] : null;
+            if (files == null || files.Length != 1) return null;
+            return Array.IndexOf(PictureTypes, Path.GetExtension(files[0]).ToLowerInvariant()) >= 0 ? files[0] : null;
+        }
+
+        /// <summary>A picture dropped on this control is used as if chosen.</summary>
+        private void TakeDrops(Control c)
+        {
+            try { c.AllowDrop = true; }
+            catch (InvalidOperationException) { return; } // (only on a thread that isn't STA: the app's is)
+            c.DragEnter += (s, e) => e.Effect = DroppedPicture(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            c.DragDrop += (s, e) =>
+            {
+                string f = DroppedPicture(e.Data);
+                if (f == null) return;
+                Activate();
+                BeginInvoke(new Action(() => Use(f))); // after the drop: Explorer is not kept waiting while it is read
+            };
+        }
+
+        private static Button MakeButton(Control parent, string text, int x, int y, int w)
+        {
+            var b = new Button { Text = text, Location = new Point(x, y), Size = new Size(w, 28), UseVisualStyleBackColor = true };
+            parent.Controls.Add(b);
+            return b;
+        }
+
+        private Label RowLabel(Control parent, string text, int y, string tip)
+        {
+            var l = new Label { Text = text, Location = new Point(Pad, y + 5), Size = new Size(LabelW - 8, 18) };
+            parent.Controls.Add(l);
+            if (tip != null) tips.SetToolTip(l, tip);
+            return l;
+        }
+
+        /// <summary>A slider for a setting: its whole numbers are the setting times scale.</summary>
+        private TrackBar Slider(Control parent, string text, int y, int min, int max, double scale, Func<double> get, Action<double> set,
+                                Func<double, string> show, string tip)
+        {
+            var label = RowLabel(parent, text, y, tip);
+            var bar = new TrackBar
+            {
+                Minimum = min, Maximum = max, TickStyle = TickStyle.None, AutoSize = false, SmallChange = 1,
+                LargeChange = Math.Max(1, (max - min) / 10), Location = new Point(Pad + LabelW - 6, y), Size = new Size(W - 16 - 2 * Pad - LabelW - ValueW + 6, 30)
+            };
+            var value = new Label { Location = new Point(W - 16 - Pad - ValueW, y + 5), Size = new Size(ValueW, 18), TextAlign = ContentAlignment.TopRight, ForeColor = Soft };
+            parent.Controls.Add(bar);
+            parent.Controls.Add(value);
+            if (tip != null) tips.SetToolTip(bar, tip);
+            fills.Add(delegate
+            {
+                bar.Value = Math.Max(min, Math.Min(max, (int)Math.Round(get() * scale)));
+                value.Text = show(get());
+            });
+            bar.ValueChanged += delegate
+            {
+                if (quiet) return;
+                set(bar.Value / scale);
+                value.Text = show(get());
+                OnChanged();
+            };
+            // see-through while it is held, so the wallpaper behind shows
+            bar.MouseDown += delegate { Opacity = 0.35; };
+            bar.MouseCaptureChanged += delegate { if (!bar.Capture) Opacity = 1; };
+            group.Add(label);
+            group.Add(bar);
+            group.Add(value);
+            return bar;
+        }
+
+        /// <summary>A list to choose from: names shown, values kept.</summary>
+        private ComboBox Choice(Control parent, string text, int y, string[] names, string[] values, Func<string> get, Action<string> set, string tip)
+        {
+            var label = RowLabel(parent, text, y, tip);
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Pad + LabelW, y + 1), Width = 250 };
+            box.Items.AddRange(names);
+            parent.Controls.Add(box);
+            if (tip != null) tips.SetToolTip(box, tip);
+            fills.Add(delegate { box.SelectedIndex = Math.Max(0, Array.IndexOf(values, get())); });
+            box.SelectedIndexChanged += delegate
+            {
+                if (quiet || box.SelectedIndex < 0) return;
+                set(values[box.SelectedIndex]);
+                OnChanged();
+            };
+            group.Add(label);
+            group.Add(box);
+            return box;
         }
     }
 
@@ -3180,10 +4754,27 @@ namespace LivingEarth
         private readonly Button detectButton, searchButton, setButton, cancelButton;
         private readonly TextBox searchBox;
         private readonly ListBox results;
-        private readonly ComboBox qualityBox, deviceBox, sizeBox, trafficBox, sourceBox;
+        private readonly ComboBox qualityBox, deviceBox, sizeBox, trafficBox, sourceBox, airBox, gliderBox;
+        // How large the paragliders are drawn (Settings.GliderSizes): short in the box, what each means in the list
+        private static readonly string[] GliderShort = { "Larger", "Real" };
+        private static readonly string[] GliderLong = { "Larger: about twice life size, easier to see", "Real size: an 11 m wing, a few pixels" };
+        // How many airliners a day (life.js AIR): short in the box, with the number in the list
+        private static readonly string[] AirShort = { "Light", "Normal", "Busy" };
+        private static readonly string[] AirLong = { "Light: about 30 a day", "Normal: about 120 a day", "Busy: about 300 a day" };
         private readonly TextBox keyBox;
         private readonly CheckBox startupBox, roadBox, birdsBox, leavesBox, windowsBox, updateBox;
-        private readonly CheckBox treeBox, mistBox, bannersBox, smokeBox, firesBox, lightsBox, starsBox, planesBox, rainbowBox, flagsBox, animalsBox, airportBox, panelBox;
+        private readonly Button updateButton; // Check for updates: its text shows how far a check has got (Host.WindowUpdate)
+        private readonly ToolTip updateTips;
+        private readonly System.Windows.Forms.Timer updateReset;
+        private const string UpdateIdle = "Check for updates";
+        private const string UpdateIdleTip = "Looks on GitHub for a new version now. A new one is downloaded, checked against the SHA-256\n" +
+                                             "GitHub gives, and put in at once: the wallpaper starts again, and this window opens again.";
+
+        /** Check for updates was clicked: the app does the work and answers with SetUpdateState. */
+        public event EventHandler CheckUpdatesClicked;
+        /** "Sky picture, clock and weather..." was clicked: the app opens that window. */
+        public event EventHandler SkyClicked;
+        private readonly CheckBox rockBox, treeBox, mistBox, bannersBox, smokeBox, firesBox, lightsBox, starsBox, planesBox, rainbowBox, flagsBox, animalsBox, paraglidersBox, airportBox, panelBox;
         private readonly RadioButton topLeft, topRight, bottomLeft, bottomRight;
         private Place detected, manual;
         private int detectRun, searchRun;
@@ -3276,8 +4867,6 @@ namespace LivingEarth
             birdsBox = Check("Birds", c2, y, s.Birds);
             treeBox = Check("Tree on the rock", c3, y, s.Tree);
             leavesBox = Check("Flying leaves", c4, y, s.Leaves);
-            leavesBox.Enabled = s.Tree; // the leaves come off the tree
-            treeBox.CheckedChanged += delegate { leavesBox.Enabled = treeBox.Checked; };
             mistBox = Check("Forest mist", c1, y + 24, s.Mist);
             bannersBox = Check("Clouds on the peaks", c2, y + 24, s.Banners);
             smokeBox = Check("Village smoke", c3, y + 24, s.Smoke);
@@ -3285,17 +4874,85 @@ namespace LivingEarth
             lightsBox = Check("Village lights", c1, y + 48, s.Lights);
             starsBox = Check("Shooting stars", c2, y + 48, s.Stars);
             planesBox = Check("Aircraft", c3, y + 48, s.Planes);
+            // beside it, how many a day (the window must not grow taller): the list is wider than the box, to say how many
+            airBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(c3 + 76, y + 46),
+                Width = ColW - 90, DropDownWidth = 190
+            };
+            airBox.Items.AddRange(AirLong);
+            airBox.DrawItem += delegate(object o, DrawItemEventArgs e)
+            {
+                e.DrawBackground();
+                if (e.Index >= 0)
+                {
+                    bool inBox = (e.State & DrawItemState.ComboBoxEdit) != 0;
+                    TextRenderer.DrawText(e.Graphics, inBox ? AirShort[e.Index] : AirLong[e.Index], e.Font, e.Bounds, e.ForeColor,
+                                          TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                }
+                e.DrawFocusRectangle();
+            };
+            airBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Traffics, s.AirTraffic));
+            airBox.Enabled = s.Planes;
+            Controls.Add(airBox);
+            planesBox.CheckedChanged += delegate { airBox.Enabled = planesBox.Checked; };
+            var airTips = new ToolTip();
+            airTips.SetToolTip(airBox, "Air traffic: how many airliners cross the sky in 24 hours. A third as many fly from 23:30 to 05:00.");
+            FormClosed += delegate { airTips.Dispose(); };
             rainbowBox = Check("Rainbow", c4, y + 48, s.Rainbow);
             flagsBox = Check("Prayer flags", c1, y + 72, s.Flags);
-            flagsBox.Enabled = s.Tree; // they hang from the tree
-            treeBox.CheckedChanged += delegate { flagsBox.Enabled = treeBox.Checked; };
             animalsBox = Check("Grazing animals", c2, y + 72, s.Animals);
-            // the mist and fog the airport near by sees, which forecasts miss (Observer)
-            airportBox = Check("Airport weather", c3, y + 72, s.Airport);
+            // paragliders flying from a slope in view on a good flying day (3.0.0)
+            paraglidersBox = Check("Paragliders", c3, y + 72, s.Paragliders);
+            // beside it, how large they are drawn: short in the box, what each means in the list (as the air traffic's). The
+            // switch gets a set width: sized by itself it grows once the window is laid out, and would cover the list's left
+            paraglidersBox.AutoSize = false;
+            paraglidersBox.Size = new Size(90, 22);
+            int gx = c3 + 92;
+            gliderBox = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(gx, y + 70),
+                Width = Math.Max(60, c4 - 14 - gx), DropDownWidth = 260 // its right edge under the air traffic's
+            };
+            gliderBox.Items.AddRange(GliderLong);
+            gliderBox.DrawItem += delegate(object o, DrawItemEventArgs e)
+            {
+                e.DrawBackground();
+                if (e.Index >= 0)
+                {
+                    bool inBox = (e.State & DrawItemState.ComboBoxEdit) != 0;
+                    TextRenderer.DrawText(e.Graphics, inBox ? GliderShort[e.Index] : GliderLong[e.Index], e.Font, e.Bounds, e.ForeColor,
+                                          TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                }
+                e.DrawFocusRectangle();
+            };
+            gliderBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.GliderSizes, s.GliderSize));
+            gliderBox.Enabled = s.Paragliders;
+            Controls.Add(gliderBox);
+            paraglidersBox.CheckedChanged += delegate { gliderBox.Enabled = paraglidersBox.Checked; };
+            airTips.SetToolTip(gliderBox, "Paraglider size: drawn about twice life size so they can be seen, or at their real size.");
+            // the rock at the left: the tree stands on it, the flags hang from the tree, and the goats graze on it
+            rockBox = Check("Rock (left hill)", c4, y + 72, s.Rock);
+            EventHandler onRock = delegate
+            {
+                treeBox.Enabled = animalsBox.Enabled = rockBox.Checked;
+                leavesBox.Enabled = flagsBox.Enabled = rockBox.Checked && treeBox.Checked; // the leaves and flags come off the tree
+            };
+            rockBox.CheckedChanged += onRock;
+            treeBox.CheckedChanged += onRock;
+            onRock(null, EventArgs.Empty);
             y += 100;
 
             // ---- the clock and weather panel: whether it shows, its corner (laid out like the screen) and its size
+            int headY = y;
             y = Heading("Clock and weather panel", y);
+            // on the heading's line, at the right: the window must not grow taller
+            var skyButton = MakeButton(this, "Sky picture, clock and weather...", W - Pad - 232, headY - 4, 232);
+            skyButton.Click += delegate
+            {
+                var h = SkyClicked;
+                if (h != null) h(this, EventArgs.Empty);
+            };
             panelBox = Check("Show it", Pad, y, s.Panel);
             // a panel of their own, or they would be one group with the radio buttons above
             var corners = new Panel { Location = new Point(Pad + 100, y), Size = new Size(240, 48) };
@@ -3311,6 +4968,9 @@ namespace LivingEarth
             sizeBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.PanelSizes, s.PanelSize));
             Controls.Add(sizeBox);
             corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = s.Panel;
+            // the mist and fog the airport near by sees, which forecasts miss (Observer): above where the weather comes from,
+            // on the line the corners leave free (it was in the scene's columns until paragliders took its place)
+            airportBox = Check("Airport weather", Pad + 352, y, s.Airport);
             panelBox.CheckedChanged += delegate { corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = panelBox.Checked; };
             // where the weather at the ground comes from, beside the corners: Open-Meteo, or WeatherAPI.com with a key of
             // the user's own (WeatherApi)
@@ -3333,7 +4993,7 @@ namespace LivingEarth
             sourceTips.SetToolTip(keyBox, KeyTip);
             sourceTips.SetToolTip(sourceLabel, KeyTip);
             y += 52;
-            Note(this, "Turning the road on or off shapes the mountains again, which takes a few minutes. " +
+            Note(this, "Turning the road or the rock on or off shapes the mountains again, which takes a few minutes. " +
                        "With two screens side by side, left and right mean the left and right screen.", Pad, y, W - 2 * Pad, 34);
             y += 36 + 12;
 
@@ -3369,12 +5029,29 @@ namespace LivingEarth
             // on the same line, at the right: the window must not grow taller, or it no longer fits a 1080 screen
             updateBox = Check("Update automatically", Pad, y, s.AutoUpdate);
             updateBox.Left = Math.Min(startupBox.Left, W - Pad - updateBox.PreferredSize.Width); // under Start with Windows
-            var updateTips = new ToolTip { AutoPopDelay = 20000 };
+            updateTips = new ToolTip { AutoPopDelay = 20000 };
             updateTips.SetToolTip(updateBox, "Looks on GitHub twice a day. A new version is downloaded, checked against the SHA-256 GitHub gives,\n" +
-                                             "and put in while the PC is locked, or at the next start. The tray menu can also check now.");
-            FormClosed += delegate { updateTips.Dispose(); };
+                                             "and put in while the PC is locked, or at the next start. Check for updates looks now.");
             y += 22;
-            Note(this, "A still for the time of day, so Personalization shows it. Exit puts your own picture back.", Pad + Indent - 3, y, W - 2 * Pad - Indent, 18);
+            // narrower, to leave room at the right for the update button under "Update automatically"
+            Note(this, "A still for the time of day, so Personalization shows it. Exit puts your own picture back.", Pad + Indent - 3, y, W - 2 * Pad - Indent - 166, 18);
+            updateButton = MakeButton(this, UpdateIdle, W - Pad - 150, y - 6, 150);
+            updateTips.SetToolTip(updateButton, UpdateIdleTip);
+            updateButton.Click += delegate
+            {
+                if (CheckUpdatesClicked != null) CheckUpdatesClicked(this, EventArgs.Empty);
+            };
+            updateReset = new System.Windows.Forms.Timer { Interval = 12000 };
+            updateReset.Tick += delegate
+            {
+                updateReset.Stop();
+                SetUpdateState(UpdateIdle, UpdateIdleTip, false, true);
+            };
+            FormClosed += delegate
+            {
+                updateReset.Dispose();
+                updateTips.Dispose();
+            };
             y += 28;
 
             Controls.Add(new Panel { Location = new Point(0, y), Size = new Size(W, 1), BackColor = Color.FromArgb(228, 228, 228) });
@@ -3562,6 +5239,7 @@ namespace LivingEarth
             s.Birds = birdsBox.Checked;
             s.Leaves = leavesBox.Checked;
             s.Tree = treeBox.Checked;
+            s.Rock = rockBox.Checked;
             s.Mist = mistBox.Checked;
             s.Banners = bannersBox.Checked;
             s.Smoke = smokeBox.Checked;
@@ -3572,6 +5250,8 @@ namespace LivingEarth
             s.Rainbow = rainbowBox.Checked;
             s.Flags = flagsBox.Checked;
             s.Animals = animalsBox.Checked;
+            s.Paragliders = paraglidersBox.Checked;
+            s.GliderSize = Settings.GliderSizes[Math.Max(0, gliderBox.SelectedIndex)];
             s.Airport = airportBox.Checked;
             s.Source = Settings.Sources[Math.Max(0, sourceBox.SelectedIndex)];
             s.WeatherApiKey = keyBox.Text.Trim();
@@ -3579,11 +5259,29 @@ namespace LivingEarth
             s.Corner = topLeft.Checked ? "left-top" : topRight.Checked ? "right-top" : bottomLeft.Checked ? "left-bottom" : "right-bottom";
             s.PanelSize = Settings.PanelSizes[Math.Max(0, sizeBox.SelectedIndex)];
             s.Traffic = Settings.Traffics[Math.Max(0, trafficBox.SelectedIndex)];
+            s.AirTraffic = Settings.Traffics[Math.Max(0, airBox.SelectedIndex)];
             s.WindowsBackground = windowsBox.Checked;
             s.AutoUpdate = updateBox.Checked;
             DialogResult = DialogResult.OK;
             Close();
         }
+
+        /**
+         * What the update button says: text, tooltip, busy (a step is under way: it can't be clicked) and keep (the text
+         * stays; otherwise it goes back to "Check for updates" after a while).
+         */
+        public void SetUpdateState(string text, string tip, bool busy, bool keep)
+        {
+            if (IsDisposed) return;
+            updateReset.Stop();
+            updateButton.Text = text;
+            updateButton.Enabled = !busy;
+            updateTips.SetToolTip(updateButton, tip);
+            if (!busy && !keep) updateReset.Start();
+        }
+
+        /** The update button's text now (tests). */
+        public string UpdateText { get { return updateButton.Text; } }
 
         private static string Describe(Place p)
         {

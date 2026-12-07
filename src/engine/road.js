@@ -145,9 +145,21 @@
     return [rowR(even), 0];
   }
 
-  /** The road's centre line: a smooth curve through the route, on the ground in view, at even spacing. Returns [x, z, x, z, ...]. */
-  function plan(heights, camY, bottomSlope) {
+  /**
+   * The road's centre line: a smooth curve through the route, on the ground in view, at even spacing. Returns [x, z, x, z, ...].
+   * clearSlope (optional): the slope of the line of sight to the top of the band kept clear at the bottom of the picture, where
+   * Windows' taskbar covers the wallpaper. Where the route would run lower on the hillside than that, it climbs its contours
+   * until it is clear, so the road still follows the ground.
+   */
+  function plan(heights, camY, bottomSlope, clearSlope) {
     const hill = findHillside(heights, camY, bottomSlope);
+    const clear = clearSlope > bottomSlope ? findHillside(heights, camY, clearSlope) : null;
+    const { na, nr, az: azMax, r0, r1 } = GRID;
+    // nearest distance at which the ground in a direction stands above the band (km)
+    const clearR = (az) => {
+      const i = Math.round(clamp(((az + azMax) / (2 * azMax)) * na - 0.5, 0, na - 1));
+      return lerp(r0, r1, (clear.low[i] + 0.5) / nr) + 0.02;
+    };
     // Catmull-Rom through the route, in (direction, height on the hill)
     const azs = [];
     const dists = [];
@@ -166,8 +178,16 @@
         const f = (i) => 0.5 * (2 * p1[i] + (p2[i] - p0[i]) * t + (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t2 + (3 * p1[i] - p0[i] - 3 * p2[i] + p3[i]) * t3);
         const az = f(0);
         // small bends all along, on top of what the ground gives: no mountain road runs smooth for long
-        const up = f(1) + 0.05 * Math.sin(az * 0.83 + 1.1) + 0.03 * Math.sin(az * 2.1 + 2.7);
-        const [r, off] = placeOnHill(heights, hill, clamp(az, -GRID.az, GRID.az), up);
+        let up = f(1) + 0.05 * Math.sin(az * 0.83 + 1.1) + 0.03 * Math.sin(az * 2.1 + 2.7);
+        let [r, off] = placeOnHill(heights, hill, clamp(az, -GRID.az, GRID.az), up);
+        // under the taskbar: higher up the hillside, a little at a time, until it is clear
+        if (clear) {
+          const want = clearR(clamp(az, -GRID.az, GRID.az));
+          for (let k = 0; k < 60 && up < 1 && r + off < want; k++) {
+            up += 0.02;
+            [r, off] = placeOnHill(heights, hill, clamp(az, -GRID.az, GRID.az), up);
+          }
+        }
         azs.push(az);
         dists.push(r);
         offs.push(off);

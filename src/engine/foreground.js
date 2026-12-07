@@ -687,9 +687,9 @@
 
   // ---------------------------------------------------------------- the tree and the falling leaves
   class Foreground {
-    /** Read each frame, so the tree can be turned on and off while the wallpaper runs. */
+    /** Read each frame, so the tree can be turned on and off while the wallpaper runs. It stands on the rock, so it goes with it. */
     get enabled() {
-      return this.r.cfg.render.tree !== false;
+      return this.r.cfg.render.tree !== false && this.r.rockOn();
     }
 
     constructor(renderer) {
@@ -1266,6 +1266,7 @@
       R._weatherUniforms(p, state);
       p.set('uKeyDir', state.keyDir);
       p.set('uTreeSite', R.treeSite());
+      p.set('uNoRock', R.rockOn() ? 0 : 1);
       p.set('uTreeFoot', km([0, 0, 0]));
       p.set('uTreeMid', km(T.crownC));
       p.set('uTreeTop', km([T.crownC[0], T.height, T.crownC[2]]));

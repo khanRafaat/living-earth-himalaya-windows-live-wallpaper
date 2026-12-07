@@ -4,6 +4,7 @@
  *   type 3 meteor · 4 satellite · 5 the glow of a fire on the hills by night · 6 road vehicle · 7 the light a vehicle throws ahead
  *   type 8 an airliner high above, and a piece of its contrail
  *   type 9 a bird of prey sitting on the tree
+ *   type 13 a paraglider: its wing an arc seen in 3D, the pilot and the lines (3.0.0; 12 was the flat goat, gone)
  * Each instance is a rotated quad. Fragments are depth-tested against the baked
  * terrain, lit with the same sky/sun as the scene, hazed by distance, and
  * tone-mapped exactly like the composite so they sit naturally in the image.
@@ -70,45 +71,6 @@ uniform sampler2D uTo;
 uniform float uMix;
 out vec4 fragColor;
 
-// gradeColor's tone curve, one channel: ACES by day, 1 - exp(-1.4 x) by night, blended by n
-float toneCurve(float x, float n) {
-  float day = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-  return mix(day, 1.0 - exp(-1.4 * x), n);
-}
-float toneSlope(float x, float n) {
-  float num = x * (2.51 * x + 0.03);
-  float den = x * (2.43 * x + 0.59) + 0.14;
-  float day = ((5.02 * x + 0.03) * den - num * (4.86 * x + 0.59)) / (den * den);
-  return mix(day, 1.4 * exp(-1.4 * x), n);
-}
-float toneInverse(float v, float n) {
-  float a = 2.51 - 2.43 * v;
-  float b = 0.03 - 0.59 * v;
-  float day = (-b + sqrt(b * b + 0.56 * v * a)) / (2.0 * a);
-  float night = -log(1.0 - v) / 1.4;
-  float x = mix(day, night, n);
-  if (n > 0.001 && n < 0.999) {
-    // between day and night the blend has no closed form: two Newton steps from there
-    for (int i = 0; i < 2; i++) x = max(x - (toneCurve(x, n) - v) / max(toneSlope(x, n), 1e-4), 0.0);
-  }
-  return x;
-}
-
-// the light a picture's colour was graded from (gradeColor backwards; its dither stays in, a fraction of a step)
-vec3 ungrade(vec3 c) {
-  c /= max(uFade, 1e-3);
-  float l2 = dot(c, vec3(0.299, 0.587, 0.114));
-  c = l2 + (c - l2) / 1.05;
-  c = pow(clamp(c, 0.0, 0.996), vec3(2.2));
-  vec3 y = vec3(toneInverse(c.r, uNight), toneInverse(c.g, uNight), toneInverse(c.b, uNight));
-  // and the night's bluer vision: y = mix(z, lum(z) * k, a)
-  float a = uNight * 0.5;
-  vec3 k = vec3(0.6, 0.74, 1.0) * 1.15;
-  vec3 L = vec3(0.2126, 0.7152, 0.0722);
-  float lumZ = dot(y, L) / (1.0 - a + a * dot(k, L));
-  return (y - a * lumZ * k) / (1.0 - a);
-}
-
 void main() {
   ivec2 ic = ivec2(gl_FragCoord.xy);
   vec3 c = mix(texelFetch(uFrom, ic, 0).rgb, texelFetch(uTo, ic, 0).rgb, uMix);
@@ -154,6 +116,18 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
   float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
   return length(pa - ba * h);
+}
+
+// A paraglider's cloth, linear albedo, at u -1 (left tip) to 1 (right tip): a main colour with tips or a band in another,
+// as real wings come
+vec3 gliderColour(int scheme, float u) {
+  float au = abs(u);
+  if (scheme == 0) return au > 0.55 ? vec3(0.8) : vec3(0.62, 0.04, 0.03);           // red, white tips
+  if (scheme == 1) return au > 0.5 ? vec3(0.75, 0.6, 0.03) : vec3(0.03, 0.12, 0.5);  // blue, yellow tips
+  if (scheme == 2) return au < 0.2 ? vec3(0.8) : vec3(0.75, 0.22, 0.02);             // orange, a white band
+  if (scheme == 3) return au > 0.6 ? vec3(0.06) : vec3(0.3, 0.6, 0.04);              // lime, dark tips
+  if (scheme == 4) return au > 0.65 ? vec3(0.6, 0.05, 0.05) : vec3(0.78);            // white, red tips (a school's tandem)
+  return au < 0.3 ? vec3(0.75, 0.6, 0.03) : vec3(0.35, 0.04, 0.4);                  // purple, a yellow middle
 }
 
 // Bird silhouette in half-wingspan units. c = (flap phase, flap amount, span factor, dihedral)
@@ -367,6 +341,94 @@ void main() {
     // feathers glow at the edges when backlit
     float back = pow(max(dot(rd, uSunDir), 0.0), 6.0);
     L += uSunE * Ts * back * 0.02 * smoothstep(-2.5 * pxu, 0.0, d) * (1.0 - uOvercast);
+    float T = exp(-dist * (0.012 + 0.0084 * uValleyHaze * 0.25 + 0.003 * uMieScale));
+    vec3 skyH = skyLUT(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z)));
+    col = grade(L * T + skyH * (1.0 - T));
+    fragColor = vec4(col * a, a);
+    return;
+  }
+
+  if (type == 13) {
+    // ---------------- a paraglider (life.js _pushGlider, gliderFrame) ----------------
+    // The wing as the eye sees it: an arc of 7 m radius (8.4 m for a tandem) round the pilot, 0.78 rad each side of its
+    // top, 2.6 m of chord in the middle narrowing to 40% at the tips, in 12 strips across the span. Each strip is a
+    // parallelogram on the screen from its leading to its trailing edge, so the wing foreshortens as it turns and banks,
+    // and is a thin curve seen edge-on. vC = how a metre along the span and up shows (px), vD.xy along the chord; vD.z
+    // its colours + 8 for a tandem + 16 on the ground; vE = the span and up axes against the sun and towards the eye.
+    float flags = vD.z + 0.01;
+    bool onGround = flags >= 16.0;
+    float tandem = mod(floor(flags / 8.0), 2.0);
+    int scheme = int(mod(flags, 8.0));
+    // (on the ground it lies on the land the bake drew, which may stand a little in front of it)
+    if (t > 0.0 && t < dist - (onGround ? 0.03 : 0.0)) discard;
+    vec2 R = vC.xy, U = vC.zw, F = vD.xy;
+    float k = 1.0 + 0.2 * tandem;
+    float arcR = 7.0 * k, th0 = 0.78, chord0 = 2.6 * k, lineL = 7.4 * k;
+    vec2 q = vLocal;
+    float dWing = 1e9, nearest = -1e9, hitTh = 0.0, hitU = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float ta = th0 * (float(i) / 6.0 - 1.0);
+      float tb = th0 * (float(i + 1) / 6.0 - 1.0);
+      float tm = 0.5 * (ta + tb);
+      float u = tm / th0;
+      float c = chord0 * (0.4 + 0.6 * sqrt(max(1.0 - u * u, 0.0)));
+      vec2 Pa = arcR * (sin(ta) * R + (cos(ta) - 1.0) * U);
+      vec2 Pb = arcR * (sin(tb) * R + (cos(tb) - 1.0) * U);
+      vec2 lead = 0.35 * c * F, trail = -0.65 * c * F;
+      vec2 A0 = Pa + trail, A1 = Pb + trail, B1 = Pb + lead, B0 = Pa + lead;
+      float d = min(min(sdSegment(q, A0, A1), sdSegment(q, A1, B1)), min(sdSegment(q, B1, B0), sdSegment(q, B0, A0)));
+      vec2 e1 = Pb - Pa, e2 = lead - trail;
+      float det = e1.x * e2.y - e1.y * e2.x;
+      if (abs(det) > 1e-4) {
+        vec2 w = q - A0;
+        float s1 = (w.x * e2.y - w.y * e2.x) / det;
+        float s2 = (e1.x * w.y - e1.y * w.x) / det;
+        if (s1 >= 0.0 && s1 <= 1.0 && s2 >= 0.0 && s2 <= 1.0) d = -d;
+      }
+      d -= 0.3; // the wing's own thickness: seen edge-on it is still a hair
+      dWing = min(dWing, d);
+      // where strips overlap, the one nearest the eye shows
+      float toEye = sin(tm) * vE.z + (cos(tm) - 1.0) * vE.w;
+      if (d < 0.5 && toEye > nearest) {
+        nearest = toEye;
+        hitTh = tm;
+        hitU = u;
+      }
+    }
+    float aWing = clamp(0.5 - dWing, 0.0, 1.0);
+    // the pilot, a line's length under the wing's top, and four bundles of lines up to the wing
+    float pxm = max(length(R), length(U));
+    vec2 P = -lineL * U;
+    float aPilot = clamp(0.5 - (length(q - P) - max(0.55 * k * pxm, 0.55)), 0.0, 1.0);
+    float aLines = 0.0;
+    for (int i = 0; i < 4; i++) {
+      float tl = th0 * (i < 2 ? (i == 0 ? -0.85 : -0.3) : (i == 2 ? 0.3 : 0.85));
+      vec2 A = arcR * (sin(tl) * R + (cos(tl) - 1.0) * U);
+      aLines += clamp(0.6 - sdSegment(q, A, P), 0.0, 1.0) * 0.14 * smoothstep(0.6, 1.5, pxm);
+    }
+    aLines = min(aLines, 0.35);
+    if (aWing + aPilot + aLines < 0.002) discard;
+    vec3 here = uCamPos + rd * dist;
+    vec3 Ts = transmittance(here.y, uSunDir.y);
+    vec3 amb = skyLUT(vec3(0.0, 1.0, 0.0)) * PI * 0.5 + skyLUT(normalize(vec3(rd.x, 0.1, rd.z))) * PI * 0.25;
+    vec3 sunL = uSunE * Ts * (1.0 - 0.85 * uOvercast);
+    // the wing: its top in the sun; seen from under it, the light the cloth lets through glows in its colour
+    vec3 alb = gliderColour(scheme, hitU);
+    float nv = sin(hitTh) * vE.z + cos(hitTh) * vE.w;
+    float ns = sin(hitTh) * vE.x + cos(hitTh) * vE.y;
+    vec3 Lw = nv > 0.0
+      ? alb / PI * (amb * 0.8 + sunL * max(ns, 0.0))
+      : alb / PI * (amb * 0.35 + sunL * max(-ns, 0.0)) + alb * alb * sunL * max(ns, 0.0) * (0.25 / PI);
+    vec3 Lp = vec3(0.05, 0.05, 0.06) / PI * (amb + sunL * 0.4);
+    vec3 Ll = vec3(0.12) / PI * amb;
+    float aBody = max(aPilot, aLines);
+    vec4 wing = vec4(Lw * aWing, aWing);
+    vec4 body = vec4((aPilot >= aLines ? Lp : Ll) * aBody, aBody);
+    // seen from below the pilot hangs in front of the wing, from above behind it
+    vec4 o = vE.w < 0.0 ? body + wing * (1.0 - body.a) : wing + body * (1.0 - wing.a);
+    a = o.a * alpha;
+    if (a <= 0.002) discard;
+    vec3 L = o.rgb / max(o.a, 1e-4);
     float T = exp(-dist * (0.012 + 0.0084 * uValleyHaze * 0.25 + 0.003 * uMieScale));
     vec3 skyH = skyLUT(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z)));
     col = grade(L * T + skyH * (1.0 - T));

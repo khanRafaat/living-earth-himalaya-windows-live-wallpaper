@@ -1135,6 +1135,9 @@ function newForeground() {
     cfg: { render: { tree: true, seed: 1, cameraAltitude: 2.8 } },
     treeSite: () => [Math.sin(a) * 13.5, -2.15, Math.cos(a) * 13.5, 2.4],
     viewInfo: () => view,
+    rockOn() {
+      return this.cfg.render.rock !== false;
+    },
   };
   const fg = new h.LE.Foreground(renderer);
   fg.resize(view.w, view.h);
@@ -2730,6 +2733,65 @@ function testHillside(R) {
   return h;
 }
 
+test('the road keeps clear of the taskbar at the bottom of the picture, and still follows the hillside', () => {
+  const { LE } = load(['engine/road.js']);
+  const R = LE.Road;
+  const { na, nr, az: azMax, r0, r1 } = R.GRID;
+  const D = Math.PI / 180;
+  // like the real hillside: in front of the right-hand screen it is lower, so the road came down to the bottom edge there,
+  // under the taskbar (the user's screenshot, 2026-12-03)
+  const ground = (x, z) => {
+    const r = Math.hypot(x, z);
+    const a = Math.atan2(x, z) / D;
+    const sink = 0.25 * Math.min(Math.max((a - 10) / 15, 0), 1); // the whole hillside lower on the right
+    const rise = Math.min(Math.max((r - 2.1) / 0.8, 0), 1);
+    return (r < 2.9 ? 2.2 + 0.25 * rise : 2.45 - 0.5 * (r - 2.9)) - sink;
+  };
+  const h = new Float32Array(na * nr);
+  for (let j = 0; j < nr; j++) {
+    const r = r0 + ((r1 - r0) * (j + 0.5)) / nr;
+    for (let i = 0; i < na; i++) {
+      const a = (-azMax + (2 * azMax * (i + 0.5)) / na) * D;
+      h[j * na + i] = ground(Math.sin(a) * r, Math.cos(a) * r);
+    }
+  }
+  const camY = 2.8;
+  const pxAng = (140 * D) / 3840;
+  const bottom = -0.4 * 1080 * pxAng; // the bottom row of a 3840 x 1080 picture
+  const BAND = 48 + 14; // the taskbar and the margin, in rows
+  // the lowest the road comes, in rows above the bottom of the picture, where it can be seen (in view, before the crest)
+  const lowest = (line) => {
+    let m = Infinity;
+    for (let i = 0; i < line.length; i += 2) {
+      const x = line[i], z = line[i + 1];
+      if (Math.abs(Math.atan2(x, z)) > 70 * D || Math.hypot(x, z) > 2.88) continue;
+      m = Math.min(m, ((ground(x, z) - camY) / Math.hypot(x, z) - bottom) / pxAng);
+    }
+    return m;
+  };
+  const before = R.plan(h, camY, bottom);
+  const after = R.plan(h, camY, bottom, bottom + BAND * pxAng);
+  assert.ok(lowest(before) < BAND - 10, `as it was: down to ${lowest(before).toFixed(0)} rows from the bottom`);
+  assert.ok(lowest(after) >= BAND - 2, `now at least ${BAND} rows up: ${lowest(after).toFixed(0)}`);
+  // the same road: about as long, and as far across
+  const len = (l) => l.length / 2;
+  assert.ok(Math.abs(len(after) - len(before)) / len(before) < 0.15, `about as long: ${len(before)} and ${len(after)} points`);
+  // it is still on the hillside, not up over the crest
+  for (let i = 0; i < after.length; i += 2) {
+    const x = after[i], z = after[i + 1];
+    // (between 7 and 21 degrees the route goes behind the crest on purpose)
+    if (Math.atan2(x, z) < 60 * D && Math.atan2(x, z) > 30 * D) assert.ok(Math.hypot(x, z) < 2.9, 'still before the crest on the right');
+  }
+  // the renderer asks for the band, from the taskbar the app reports
+  const cfg = load(['config.js'], { search: '?taskbar=72' }).LE.config;
+  assert.equal(cfg.render.taskbarPx, 72);
+  assert.equal(load(['config.js']).LE.config.render.taskbarPx, 48, 'Windows 11 at 100 % when nobody says');
+  const rs = readFileSync(new URL('engine/renderer.js', SRC), 'utf8');
+  assert.ok(rs.includes('this.clearRows()) * v.pxAng'), 'the planner gets the band');
+  const cs = readFileSync(new URL('../host/LivingEarthHost.cs', SRC), 'utf8');
+  assert.ok(cs.includes('q.Append("&taskbar=").Append(TaskbarPixels());'), 'the app passes the taskbar height');
+});
+
 function testRoad() {
   const { LE } = load(['engine/road.js']);
   const R = LE.Road;
@@ -3534,6 +3596,71 @@ test('mist, smoke and fire all go when life is turned off', () => {
   assert.equal(h.life.smoke.length, 0);
 });
 
+test('the rock at the left has its own switch: off, the land is baked again without it, and the tree, flags and goats go with it', () => {
+  // the address, Lively, the app's state.js and settings.ini
+  assert.equal(load(['config.js']).LE.config.render.rock, true, 'on to start with');
+  assert.equal(load(['config.js'], { search: '?rock=0' }).LE.config.render.rock, false, 'off from the address');
+  const read = (f) => readFileSync(new URL(f, new URL('../', import.meta.url)), 'utf8');
+  const lively = JSON.parse(read('LivelyProperties.json'));
+  assert.equal(lively.rock && lively.rock.type, 'checkbox');
+  assert.equal(lively.rock.value, true);
+  assert.ok(read('src/main.js').includes("case 'rock':"), 'main.js handles rock');
+  const cs = read('host/LivingEarthHost.cs');
+  for (const s of ['"rock="', 'TryGetValue("rock"', '"&rock=0"', '", rock: "', 'Check("Rock (left hill)"']) assert.ok(cs.includes(s), 'the app: ' + s);
+  const a = load(['config.js', 'services/host.js'], { search: '?host=1' });
+  a.ctx.document.createElement = () => ({ remove() {} });
+  a.ctx.document.head = { appendChild: (x) => x.onload() };
+  const calls = [];
+  a.ctx.livelyPropertyListener = (name, v) => calls.push([name, v]);
+  a.ctx.leHostState('live', { quality: 'auto', rock: true });
+  a.tick();
+  assert.deepEqual(calls, [], 'no change, nothing passed on');
+  a.ctx.leHostState('live', { quality: 'auto', rock: false });
+  a.tick();
+  assert.deepEqual(calls, [['rock', false]]);
+
+  // the renderer: a new bake, no rock in it, no grass to blow, no ledge for the goats
+  const { LE } = load(RENDER_FILES);
+  const cfg = LE.config;
+  const r = new LE.Renderer({}, cfg);
+  const key = r.sceneKey();
+  assert.equal(r.rockOn(), true);
+  cfg.render.rock = false;
+  assert.equal(r.rockOn(), false);
+  assert.notEqual(r.sceneKey(), key, 'turning it off bakes the land again');
+  cfg.render.rock = true;
+  assert.equal(r.sceneKey(), key, 'and on again, as it was');
+  cfg.render.rock = false;
+  const told = [];
+  r.life = { setLedge: (l) => told.push(l) };
+  r.ledge = { old: true };
+  r._findLedge();
+  assert.equal(r.ledge, null, 'no ledge map');
+  assert.deepEqual(told, [null], 'the goats are told there is nowhere to graze');
+  r._grassWind = [0, 0, 0, 1];
+  assert.equal(r.grassMoving(), false, 'no grass to draw between scenes');
+  cfg.render.rock = true;
+  assert.equal(r.grassMoving(), true, 'with the rock, its grass blows');
+
+  // the tree stands on it: off with the rock, whatever the tree switch says
+  const f = newForeground();
+  assert.equal(f.fg.enabled, true);
+  f.fg.r.cfg.render.rock = false;
+  assert.equal(f.fg.enabled, false, 'the tree goes with the rock');
+  assert.equal(f.fg.perchCount(), 0, 'nowhere for the falcon to sit');
+  f.fg.r.cfg.render.rock = true;
+  f.fg.r.cfg.render.tree = false;
+  assert.equal(f.fg.enabled, false, 'the tree alone can still be turned off');
+
+  // the shaders: one uniform takes the rock out of the bake, the shadows and the tree's light
+  const ledge = read('src/engine/shaders/ledge.js');
+  assert.ok(/float ledgeMarch\(vec3 rd\) \{\s*if \(uNoRock > 0\.5\) return -1\.0;/.test(ledge), 'not marched');
+  assert.ok(/float ledgeHeightKm\(vec3 pKm\) \{\s*if \(uNoRock > 0\.5\) return -1e3;/.test(ledge), 'casts no shadow');
+  const rs = read('src/engine/renderer.js');
+  assert.equal(rs.split("p.set('uNoRock', this.rockOn() ? 0 : 1);").length - 1, 2, 'set for the bake and the shadows');
+  assert.ok(read('src/engine/foreground.js').includes("p.set('uNoRock', R.rockOn() ? 0 : 1);"), 'and for the light on the tree');
+});
+
 test('everything in the scene can be turned off, from the address, the app and Lively, and the scene follows', () => {
   const on = load(['config.js']).LE.config;
   for (const k of ['mist', 'banners', 'smoke', 'fires', 'lights', 'shootingStars', 'planes', 'rainbow', 'road', 'birds', 'leaves']) assert.equal(on[k], true, k + ' on to start with');
@@ -3552,29 +3679,29 @@ test('everything in the scene can be turned off, from the address, the app and L
   a.ctx.livelyPropertyListener = (name, v) => calls.push([name, v]);
   const all = {
     quality: 'auto', road: true, traffic: 'normal', birds: true, leaves: true, tree: true, mist: true, banners: true, smoke: true, fires: true,
-    lights: true, stars: true, planes: true, rainbow: true, flags: true, animals: true, panel: true, corner: 'right-bottom', panelSize: 'medium',
+    lights: true, stars: true, planes: true, rainbow: true, flags: true, animals: true, paragliders: true, panel: true, corner: 'right-bottom', panelSize: 'medium',
   };
   a.ctx.leHostState('live', all);
   a.tick();
   assert.deepEqual(calls, []);
-  a.ctx.leHostState('live', { ...all, tree: false, mist: false, banners: false, smoke: false, fires: false, lights: false, stars: false, planes: false, rainbow: false, flags: false, animals: false, panel: false });
+  a.ctx.leHostState('live', { ...all, tree: false, mist: false, banners: false, smoke: false, fires: false, lights: false, stars: false, planes: false, rainbow: false, flags: false, animals: false, paragliders: false, panel: false });
   a.tick();
   const names = calls.map((c) => c[0]).sort();
-  assert.deepEqual(names, ['animals', 'banners', 'fires', 'flags', 'lights', 'mist', 'planes', 'rainbow', 'showPanel', 'smoke', 'stars', 'tree']);
+  assert.deepEqual(names, ['animals', 'banners', 'fires', 'flags', 'lights', 'mist', 'paragliders', 'planes', 'rainbow', 'showPanel', 'smoke', 'stars', 'tree']);
   assert.ok(calls.every((c) => c[1] === false));
 
   // Lively offers each one, on to start with, and the page knows each name
   const read = (f) => readFileSync(new URL(f, new URL('../', import.meta.url)), 'utf8');
   const lively = JSON.parse(read('LivelyProperties.json'));
   const main = read('src/main.js');
-  for (const k of ['tree', 'mist', 'banners', 'smoke', 'fires', 'lights', 'stars', 'planes', 'rainbow', 'flags', 'animals', 'birds', 'leaves', 'road', 'showPanel']) {
+  for (const k of ['tree', 'mist', 'banners', 'smoke', 'fires', 'lights', 'stars', 'planes', 'rainbow', 'flags', 'animals', 'paragliders', 'birds', 'leaves', 'road', 'showPanel']) {
     assert.equal(lively[k] && lively[k].type, 'checkbox', 'Lively has ' + k);
     assert.equal(lively[k].value, true, k + ' on in Lively');
     assert.ok(main.includes(`case '${k}':`), 'main.js handles ' + k);
   }
   // the app keeps each one, and passes it to the page at start and while running
   const cs = read('host/LivingEarthHost.cs');
-  for (const k of ['tree', 'mist', 'banners', 'smoke', 'fires', 'lights', 'stars', 'planes', 'rainbow', 'flags', 'animals', 'panel']) {
+  for (const k of ['tree', 'mist', 'banners', 'smoke', 'fires', 'lights', 'stars', 'planes', 'rainbow', 'flags', 'animals', 'paragliders', 'panel']) {
     assert.ok(cs.includes(`"${k}="`), 'saved: ' + k);
     assert.ok(cs.includes(`TryGetValue("${k}"`), 'read back: ' + k);
     assert.ok(cs.includes(`"&${k}=0"`), 'in the address: ' + k);
@@ -5918,7 +6045,7 @@ test('night after night the drawn moon glides: never more than 30 px in a minute
   assert.ok(comp.includes('float cm = dot(rd, uMoonShowDir);') && comp.includes('vec3 Tm = transmittance(uCamPos.y, uMoonDir.y);'), 'drawn there, as bright as its true height lets it be');
   assert.ok(comp.includes('dot(n, uMoonShowSun)'), 'lit as in the sky');
   assert.ok(readSrc('engine/shaders/volume.js').includes('float cosM = dot(rd, uMoonShowDir);'), "the clouds' bright edges round it");
-  assert.ok(readSrc('main.js').includes('env.setMoonView(renderer.viewInfo(), keep);'), 'main.js gives the view and the panel');
+  assert.ok(readSrc('main.js').includes('env.setMoonView(renderer.viewInfo(), keep.length ? keep : null);'), 'main.js gives the view and the panel');
 });
 
 test("the close airport's sky groups decide the cloud: 2026-11-22 evening, FEW015 SCT100 over WeatherAPI's 74 %", () => {
@@ -6165,4 +6292,1728 @@ test('the first start of a new version says it takes longer; a start of the same
   // the cause: Edge's own kiosk (--edge-kiosk-type=fullscreen) is InPrivate and kept nothing; plain --kiosk keeps the
   // profile (start-probe.mjs, 2026-11-26: what the page stored was gone at the next start only with the kiosk type)
   assert.ok(host.includes(`cmd.Append(" --kiosk \\"").Append(url).Append('"');`) && !/cmd\.Append\([^)]*--edge-kiosk-type/.test(host), 'not InPrivate');
+});
+
+// ---- the sky picture (3.0.0) ----------------------------------------------------------------------------------------
+test('the sky picture: its settings stay in range, and it lies over the sky above the horizon as asked', () => {
+  const { LE } = load(['engine/skypic.js']);
+  const P = LE.SkyPic;
+  const d = P.sanitize(null);
+  assert.equal(d.opacity, 0.6);
+  assert.equal(d.fit, 'fill');
+  assert.equal(d.light, 'sky');
+  assert.equal(d.on, true);
+  const s = P.sanitize({ opacity: 3, zoom: 0.1, x: -5, fit: 'tile', light: 'own', blend: 'glow', show: 'night', flip: '1', on: 'false', bright: 'x' });
+  assert.deepEqual([s.opacity, s.zoom, s.x, s.fit, s.light, s.blend, s.show, s.flip, s.on, s.bright], [1, 0.5, -1, 'fill', 'own', 'glow', 'night', true, false, 0]);
+  assert.equal(P.screens(3840, 1080), 2);
+  assert.equal(P.screens(1920, 1080), 1);
+  assert.equal(P.screens(5760, 1080), 3);
+  const W = 3840;
+  const H = 1080;
+  const hy = 0.4;
+  const by = hy * H;
+  // the shader's own way from a view direction back to the screen (composite.js skyPicture) undoes cameraRay exactly
+  const pa = (140 * Math.PI) / 180 / W;
+  for (const [fx, fy] of [[10, 500], [1919.5, 1079.5], [3830, by + 1]]) {
+    const a = (fx - 0.5 * W) * pa;
+    const y = (fy - hy * H) * pa;
+    const n = Math.hypot(Math.sin(a), y, Math.cos(a));
+    const rd = [Math.sin(a) / n, y / n, Math.cos(a) / n];
+    const back = [Math.atan2(rd[0], rd[2]) / pa + 0.5 * W, rd[1] / Math.hypot(rd[0], rd[2]) / pa + hy * H];
+    assert.ok(Math.abs(back[0] - fx) < 1e-6 && Math.abs(back[1] - fy) < 1e-6, `pixel ${fx},${fy} back at ${back}`);
+  }
+  const uvAt = (L, x, y) => [((x % L.tileW) - L.map[2]) * L.map[0], (y - L.map[3]) * L.map[1]];
+  const inside = ([u, v]) => u >= -1e-9 && u <= 1 + 1e-9 && v >= -1e-9 && v <= 1 + 1e-9;
+  // fill, across both screens: a 16:9 picture covers the whole sky, centred, not squashed
+  let L = P.layout(P.sanitize({}), 1920, 1080, W, H, hy);
+  for (const [x, y] of [[0, by], [W - 1e-3, by], [0, H], [W - 1e-3, H]]) assert.ok(inside(uvAt(L, x, y)), `covers ${x},${y}`);
+  assert.ok(Math.abs(L.dw / L.dh - 16 / 9) < 1e-9, 'not squashed');
+  const c = uvAt(L, W / 2, (by + H) / 2);
+  assert.ok(Math.abs(c[0] - 0.5) < 1e-9 && Math.abs(c[1] - 0.5) < 1e-9, 'centred');
+  assert.ok(Math.abs(uvAt(P.layout(P.sanitize({ y: 1 }), 1920, 1080, W, H, hy), 0, H)[1] - 1) < 1e-9, 'moved up: its top at the top of the screen');
+  assert.ok(Math.abs(uvAt(P.layout(P.sanitize({ y: -1 }), 1920, 1080, W, H, hy), 0, by)[1]) < 1e-9, 'moved down: its bottom on the horizon');
+  assert.ok(Math.abs(uvAt(P.layout(P.sanitize({ x: -1 }), 1000, 100, W, H, hy), 0, 700)[0]) < 1e-9, 'moved left: its left edge at the left');
+  // each screen: the same picture on each, filling that screen's sky
+  L = P.layout(P.sanitize({ spread: 'each' }), 1920, 1080, W, H, hy);
+  assert.equal(L.tileW, 1920);
+  assert.equal(L.screens, 2);
+  assert.deepEqual(uvAt(L, 100, 700).map((v) => v.toFixed(6)), uvAt(L, 2020, 700).map((v) => v.toFixed(6)));
+  // all of it: whole, inside the sky, touching two of its sides
+  L = P.layout(P.sanitize({ fit: 'fit' }), 1920, 1080, W, H, hy);
+  assert.ok(L.dw <= W + 1e-6 && L.dh <= H - by + 1e-6 && Math.abs(L.dh - (H - by)) < 1e-6);
+  // stretched: corner to corner
+  L = P.layout(P.sanitize({ fit: 'stretch' }), 1000, 1000, W, H, hy);
+  assert.ok(Math.abs(L.dw - W) < 1e-6 && Math.abs(L.dh - (H - by)) < 1e-6);
+  // a picture far larger than its place is read from a smaller copy of itself (mipmap), a texel to a pixel
+  L = P.layout(P.sanitize({}), 8000, 4500, W, H, hy);
+  assert.ok(Math.abs(L.lod - Math.log2(8000 / L.dw)) < 1e-9 && L.lod > 0.9);
+});
+
+test('the sky picture: without one, or turned off, the shader does nothing more; its uniforms otherwise', () => {
+  const { LE } = load(['engine/skypic.js']);
+  const P = LE.SkyPic;
+  const pic = { w: 1920, h: 1080, mean: 0.2 };
+  assert.deepEqual([...P.uniforms({}, null, 3840, 1080, 0.4).uPicMode], [0, 0, 0, 0]);
+  assert.equal(P.uniforms({ on: false }, pic, 3840, 1080, 0.4).uPicMode[0], 0);
+  assert.equal(P.uniforms({ opacity: 0 }, pic, 3840, 1080, 0.4).uPicMode[0], 0);
+  const u = P.uniforms({ opacity: 0.8, light: 'own', blend: 'tint', show: 'day', flip: true, fit: 'fit', bright: 0.5, soft: 1 }, pic, 3840, 1080, 0.4);
+  assert.deepEqual([...u.uPicMode], [0.8, 1, 2, 1]);
+  assert.equal(u.uPicTile[1], 3, 'mirrored, and cut at its edges');
+  assert.equal(u.uPicAdj[0], 2, 'half the way up is a stop brighter');
+  assert.ok(u.uPicTile[2] >= 5, 'soft: five mip levels further');
+  assert.equal(u.uPicMean, 0.2);
+  // the average brightness the sky's light is matched to: linear, weighted by how much of it there is
+  assert.ok(Math.abs(P.meanOf(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 0])) - 0.5) < 1e-9);
+  assert.equal(P.meanOf(new Uint8ClampedArray(8)), 0.18, 'nothing in it');
+});
+
+test('the sky picture comes from the app as a script, only the newest, and goes when the app sends none', async () => {
+  const { LE, ctx } = load(['config.js', 'engine/skypic.js', 'services/skypicture.js']);
+  const scripts = [];
+  const shown = [];
+  ctx.document.createElement = (tag) => {
+    const el = { tag, remove: () => (el.removed = true) };
+    return el;
+  };
+  ctx.document.head = { appendChild: (el) => scripts.push(el) };
+  ctx.Image = class {
+    set src(v) {
+      this.url = v;
+      setTimeout(() => this.onload(), 0);
+    }
+  };
+  const prepared = [];
+  LE.SkyPic.prepare = (img) => {
+    prepared.push(img.url);
+    return { canvas: {}, w: 10, h: 5, mean: 0.3 };
+  };
+  LE.skyPicture.attach({ setSkyPicture: (p) => shown.push(p), skyPictureMax: () => 4096 });
+  let redraws = 0;
+  ctx.leRedrawSoon = () => redraws++;
+  ctx.leSetSky({ id: 'a1', src: 'file:///x/sky-a1.js', opacity: 0.4 });
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].src, 'file:///x/sky-a1.js');
+  assert.equal(LE.config.sky.opacity, 0.4);
+  ctx.leSetSky({ id: 'a1', src: 'file:///x/sky-a1.js', opacity: 0.4 });
+  assert.equal(scripts.length, 1, 'the same picture is not loaded again');
+  ctx.leSetSky({ id: 'b2', src: 'file:///x/sky-b2.js', opacity: 0.4 });
+  assert.equal(scripts.length, 2);
+  assert.ok(scripts[0].removed);
+  ctx.leSkyPicture('a1', 'data:a'); // the older one, arriving late
+  ctx.leSkyPicture('b2', 'data:b');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(prepared, ['data:b']);
+  assert.equal(shown.length, 1);
+  assert.equal(LE.skyPicture.info().w, 10);
+  const before = redraws;
+  ctx.leSetSky({ id: 'b2', src: 'file:///x/sky-b2.js', opacity: 0.9 });
+  assert.equal(redraws, before + 1, 'a new setting shows at once');
+  ctx.leSetSky({ id: '' });
+  assert.equal(shown[shown.length - 1], null);
+  assert.equal(LE.skyPicture.info(), null);
+  assert.ok(readFileSync(new URL('services/host.js', SRC), 'utf8').includes("window.leSetSky(options.sky || { id: '' })"), 'host.js hands it over');
+});
+
+test('the sky picture is drawn in open sky only, behind the sun, moon, stars and clouds, and out of the metering', () => {
+  const comp = readFileSync(new URL('engine/shaders/composite.js', SRC), 'utf8');
+  const sky = comp.slice(comp.indexOf('vec3 shadeSky(vec3 rd) {'), comp.indexOf('// ---------------- terrain'));
+  const at = (s) => sky.indexOf(s);
+  assert.ok(at('sky = skyPicture(sky, rd);') > 0, 'in the sky');
+  for (const s of ['if (cs > 0.999)', 'moonDisk(rd)', 'starField(rd)', 'cirrusLayer(sky, rd)']) assert.ok(at(s) > at('sky = skyPicture(sky, rd);'), `before ${s}`);
+  assert.ok(comp.includes('if (uPicMode.x <= 0.0 || uMeter == 1) return sky;'), 'nothing without one, nor in the metering');
+  assert.ok(comp.includes('uniform sampler2D uPic;'));
+  // ungrade lives in S.post now: the fade in rain uses it from there, and a picture shown as it is
+  assert.equal((comp.match(/vec3 ungrade\(vec3 c\)/g) || []).length, 1);
+  const sprites = readFileSync(new URL('engine/shaders/sprites.js', SRC), 'utf8');
+  assert.ok(!/vec3 ungrade\(|float toneInverse\(/.test(sprites) && sprites.includes('precipApply(ungrade(c), m)'));
+  const rs = readFileSync(new URL('engine/renderer.js', SRC), 'utf8');
+  assert.ok(rs.includes('uPic: this._skyPictureUniforms(p),'), 'the composite has it');
+  assert.ok(/setSkyPicture\(pic\) \{[\s\S]*?this\.forgetPictures\(\);/.test(rs), 'a new picture shows at once');
+  const main = readFileSync(new URL('main.js', SRC), 'utf8');
+  assert.ok(main.includes('LE.skyPicture.attach(renderer)') && main.includes('window.leRedrawSoon = function'));
+  const html = readFileSync(new URL('../index.html', SRC), 'utf8');
+  const pos = (f) => html.indexOf(`src="src/${f}"`);
+  assert.ok(pos('engine/skypic.js') > 0 && pos('engine/skypic.js') < pos('engine/renderer.js') && pos('services/skypicture.js') < pos('main.js'));
+});
+
+// ---- the clock in the sky (3.0.0) -----------------------------------------------------------------------------------
+test('the clock in the sky: its settings, the time as it shows, and the colour of the light', () => {
+  const { LE } = load(['engine/skypic.js', 'ui/skyclock.js']);
+  const C = LE.SkyClock;
+  const d = C.sanitize(null);
+  assert.equal(d.on, false, 'off until turned on');
+  assert.equal(d.seconds, true);
+  assert.equal(d.behind, true);
+  const s = C.sanitize({ on: '1', size: 9999, opacity: 0, weight: 'heavy', color: 'custom', custom: '#FFAA00', x: 2, y: -1 });
+  assert.deepEqual([s.on, s.size, s.opacity, s.weight, s.color, s.custom, s.x, s.y], [true, 260, 0.15, 'light', 'custom', '#ffaa00', 1, 0]);
+  const t = new Date(2026, 11, 3, 21, 5, 7);
+  let p = C.parts(t, C.sanitize({}), false);
+  assert.deepEqual([p.main, p.sec, p.ampm], ['9:05', '07', 'PM']);
+  assert.ok(p.date.length > 5, 'with the date');
+  p = C.parts(t, C.sanitize({ h24: true, date: false }), false);
+  assert.deepEqual([p.main, p.sec, p.ampm, p.date], ['21:05', '07', '', '']);
+  assert.equal(C.parts(new Date(2026, 0, 1, 0, 0, 0), C.sanitize({}), false).main, '12:00', 'midnight is 12 on a 12 hour clock');
+  assert.equal(C.parts(t, C.sanitize({}), true).sec, '', 'no frames at all: drawn once a minute, so no seconds');
+  // the light: white by day, golden with a low sun, a cool glow at night, greyer under overcast
+  const st = (sunY, night, overcast) => ({ sunDir: [0, sunY, 1], night, weather: { overcast } });
+  const L = (state) => C.look(C.sanitize({}), state);
+  const noon = L(st(0.9, 0, 0));
+  assert.ok(noon.rgb.every((v) => v >= 248), `white by day: ${noon.rgb}`);
+  assert.ok(noon.shadow.startsWith('rgba(18, 36, 64'), 'a faint dark shadow keeps it readable on a bright sky');
+  const gold = L(st(0.12, 0, 0));
+  assert.ok(gold.rgb[2] < 215 && gold.rgb[0] > 250, `golden with a low sun: ${gold.rgb}`);
+  const night = L(st(-0.4, 1, 0));
+  assert.ok(night.rgb[2] > night.rgb[0] && night.shadow.startsWith('rgba(150, 190, 255') && night.blur > 12, `a cool glow at night: ${night.rgb}`);
+  assert.ok(night.alpha < noon.alpha, 'and quieter');
+  const grey = L(st(0.9, 0, 1));
+  assert.ok(grey.rgb.every((v, i) => v < noon.rgb[i]) && grey.alpha < noon.alpha, `greyer under overcast: ${grey.rgb}`);
+  assert.deepEqual([...C.look(C.sanitize({ color: 'warm' }), st(0.9, 0, 0)).rgb], [255, 214, 165]);
+});
+
+test('the clock in the sky stands behind the land: open sky shows it, the ridges hide it, with haze near them', () => {
+  const { LE } = load(['ui/skyclock.js']);
+  // 3 columns, 10 rows in the box and 4 below: column 0 all sky; column 1 land from row 6; column 2 land only below the box
+  const w = 3;
+  const h = 10;
+  const below = 4;
+  const sky = new Uint8Array(w * (h + below)).fill(1);
+  for (let y = 6; y < h + below; y++) sky[y * w + 1] = 0;
+  for (let y = h + 1; y < h + below; y++) sky[y * w + 2] = 0;
+  const a = LE.SkyClock.maskAlpha(sky, w, h, below, 4);
+  const at = (x, y) => a[(y * w + x) * 4 + 3];
+  for (let y = 0; y < h; y++) assert.equal(at(0, y), 255, 'open sky: all of it');
+  for (let y = 6; y < h; y++) assert.equal(at(1, y), 0, 'behind the land: none');
+  assert.equal(at(1, 0), 255, 'far above the ridge: all');
+  assert.ok(at(1, 5) < 160 && at(1, 5) > 100, `just above the ridge: the haze over it, ${at(1, 5)}`);
+  assert.ok(at(1, 3) > at(1, 5), 'less of it further up');
+  assert.ok(at(2, h - 1) < 255, 'land just under the box still hazes its foot');
+  // read from the bake, where the sky has no distance, once per bake
+  const rs = readFileSync(new URL('engine/renderer.js', SRC), 'utf8');
+  assert.ok(rs.includes('out[r * w + i] = g0[(from + i) * 4 + 2];') && rs.includes('out[i] = d[i] < 0 ? 1 : 0;'), 'the distance to each pixel, and the sky where there is none');
+  assert.ok(/this\.bakeCount = \(this\.bakeCount \|\| 0\) \+ 1;[^\n]*\n\s*this\._setStatus\('running'\);/.test(rs), 'counted at the end of each bake');
+  const ck = readFileSync(new URL('ui/skyclock.js', SRC), 'utf8');
+  assert.ok(ck.includes('const key = `${r.bakeCount}|${L.left},${L.top},${L.w},${L.h}|${r.w}x${r.h}`;'), 'read again only after a bake or a move');
+});
+
+test('the clock in the sky is behind the clouds too: read from the volume without waiting on the GPU, and only after it moved', () => {
+  // how much of it shows: all in a clear sky, half behind the thickest cloud, so it can still be read
+  const { LE: C } = load(['ui/skyclock.js']);
+  const a = C.SkyClock.veilAlpha(Float32Array.from([1, 0, 0.5, 2]), 4, 1);
+  assert.deepEqual([a[3], a[7], a[11], a[15]], [255, 128, 191, 255]);
+  assert.equal(a[0], 255, 'white: a mask');
+  // the renderer reads the volume's transmittance (its alpha) into a pixel-pack buffer behind a fence
+  const h = load(RENDER_FILES);
+  const r = new h.LE.Renderer({}, h.LE.config);
+  const reads = [];
+  let signaled = false;
+  let lost = false;
+  const gl = {
+    SYNC_STATUS: 1, SIGNALED: 2, UNSIGNALED: 3, PIXEL_PACK_BUFFER: 4, FRAMEBUFFER: 5, COLOR_ATTACHMENT0: 6, RGBA: 7, FLOAT: 8, STREAM_READ: 9, SYNC_GPU_COMMANDS_COMPLETE: 10,
+    isContextLost: () => lost,
+    getSyncParameter: () => (signaled ? 2 : 3),
+    readPixels: (...args) => reads.push(args),
+    getBufferSubData: (t, off, dst) => {
+      for (let i = 0; i < dst.length / 4; i++) dst[i * 4 + 3] = i / 100; // the transmittance, by pixel, from GL's bottom row up
+    },
+    fenceSync: () => ({}),
+    createBuffer: () => ({}),
+    deleteSync() {}, deleteBuffer() {}, bindBuffer() {}, bufferData() {}, bindFramebuffer() {}, readBuffer() {}, flush() {},
+  };
+  Object.assign(r, { gl, w: 100, h: 50, vw: 50, vh: 25, status: 'running', floatTargets: true, volA: { fbo: {} } });
+  // the clock's box (renderer pixels from the top left): the volume is at half size
+  assert.equal(r.cloudVeil(10, 4, 20, 8), null, 'nothing yet: a read started');
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0], [5, 19, 10, 4, 7, 8, 0], 'its box in the volume, from GL\'s bottom row, into the buffer');
+  assert.equal(r.cloudVeil(10, 4, 20, 8), null, 'still on the GPU: not waited for');
+  assert.equal(reads.length, 1, 'one read at a time');
+  signaled = true;
+  const v = r.cloudVeil(10, 4, 20, 8);
+  assert.ok(v && v.w === 10 && v.h === 4 && v.T.length === 40);
+  near(v.T[0], 0.3, 1e-6, 'its top row first');
+  near(v.T[30], 0, 1e-6, 'GL\'s bottom row last');
+  assert.deepEqual([v.sx, v.sy, v.sw, v.sh], [0, 0, 10, 4], 'the box within it');
+  for (let i = 0; i < 5; i++) r.cloudVeil(10, 4, 20, 8);
+  assert.equal(reads.length, 1, 'the scene held still (no volume pass): no new read');
+  r._volPasses = (r._volPasses || 0) + 1;
+  assert.equal(r.cloudVeil(10, 4, 20, 8).seq, v.seq, 'the clouds drawn again: a new read starts, the last one is used meanwhile');
+  assert.equal(reads.length, 2);
+  r.cloudVeil(10, 4, 20, 8);
+  assert.equal(r.cloudVeil(30, 4, 20, 8), null, 'moved: nothing for the new place until it is read');
+  assert.equal(reads.length, 3);
+  lost = true;
+  assert.equal(r.cloudVeil(10, 4, 20, 8), null, 'the context lost: nothing');
+  assert.ok(readSrc('engine/renderer.js').includes('this._volPasses = (this._volPasses || 0) + 1;'), 'counted at each volume pass');
+  // the clock: masked by the clouds in front of it, after the land; not in a clear sky
+  const { LE, ctx } = load(['ui/skyclock.js']);
+  Object.assign(ctx, { innerWidth: 1000, innerHeight: 600, devicePixelRatio: 1, setTimeout: () => 1, clearTimeout: () => {} });
+  ctx.ImageData = class {
+    constructor(data, w, hh) {
+      Object.assign(this, { data, width: w, height: hh });
+    }
+  };
+  ctx.document.createElement = () => {
+    const calls = [];
+    const target = { calls, measureText: (t) => ({ width: 10 * String(t).length }) };
+    const g = new Proxy(target, { get: (o, k) => (k in o ? o[k] : (...args) => calls.push([k, ...args])), set: (o, k, val) => ((o[k] = val), true) });
+    return { style: {}, width: 0, height: 0, setAttribute() {}, getContext: () => g };
+  };
+  let T = new Float32Array(40).fill(1);
+  let seq = 1;
+  const renderer = {
+    status: 'running',
+    w: 1000,
+    h: 600,
+    bakeCount: 1,
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }) },
+    skyMask: (x, y, w, hh) => new Uint8Array(w * hh).fill(1),
+    cloudVeil: () => ({ T, w: 10, h: 4, sx: 0.5, sy: 0.25, sw: 9, sh: 3.5, seq }),
+  };
+  const clock = new LE.SkyClock({ appendChild() {} }, { clock: {} });
+  clock.attach(renderer);
+  clock.set({ on: true, style: 'sky', behind: true, size: 40, x: 0.1, y: 0.1 });
+  const veiled = () => clock.canvas.getContext().calls.filter((c) => c[0] === 'drawImage' && c[1] === clock.veil);
+  assert.equal(veiled().length, 0, 'a clear sky in front: no mask');
+  T = new Float32Array(40).fill(0.4);
+  seq++;
+  clock.draw();
+  assert.equal(veiled().length, 1, 'a cloud in front: masked by it');
+  assert.deepEqual(veiled()[0].slice(2), [0.5, 0.25, 9, 3.5, 0, 0, clock.box.w, clock.box.h], 'its own box of the volume, over the whole clock');
+  const n = clock.canvas.getContext().calls.length;
+  clock.draw();
+  assert.equal(clock.canvas.getContext().calls.length, n, 'the same clouds (and second): not drawn again');
+  clock.set({ on: true, style: 'sky', behind: false, size: 40, x: 0.1, y: 0.1 });
+  const before = veiled().length;
+  clock.draw();
+  assert.equal(veiled().length, before, 'in front of the peaks: in front of the clouds too');
+});
+
+test('the clock in the sky ticks on each second while held still, once a minute with no frames, and not when hidden', () => {
+  const { LE, ctx } = load(['ui/skyclock.js']);
+  const timers = [];
+  ctx.setTimeout = (fn, ms) => {
+    timers.push(ms);
+    return timers.length;
+  };
+  ctx.clearTimeout = () => {};
+  const el = () => ({ style: {}, setAttribute() {}, getContext: () => null, width: 0, height: 0 });
+  ctx.document.createElement = el;
+  const clock = new LE.SkyClock({ appendChild() {} }, { clock: { on: true } });
+  clock.draw = () => {};
+  ctx.lePace = 'hold';
+  clock.tick();
+  assert.ok(timers[timers.length - 1] <= 1008 && timers[timers.length - 1] >= 8, `held still: on the next second, ${timers[timers.length - 1]} ms`);
+  ctx.lePace = 'still';
+  clock.tick();
+  assert.ok(timers[timers.length - 1] > 1008 || new Date().getSeconds() === 59, 'no frames at all: on the next minute');
+  ctx.lePace = 'live';
+  ctx.document.hidden = true;
+  const n = timers.length;
+  clock.tick();
+  assert.equal(timers.length, n, 'not while the page is hidden');
+  ctx.document.hidden = false;
+  clock.cfg.clock = { on: false };
+  clock.tick();
+  assert.equal(timers.length, n, 'nor when it is off');
+  // the page wiring
+  const main = readFileSync(new URL('main.js', SRC), 'utf8');
+  assert.ok(main.includes('window.leSetClock = (o) => skyClock && skyClock.set(o);') && main.includes('if (skyClock) skyClock.attach(renderer);') && main.includes('skyClock.setState(state)'));
+  const hs = readFileSync(new URL('services/host.js', SRC), 'utf8');
+  assert.ok(hs.includes('window.leSetClock(options.clock || null)') && hs.includes('window.lePace = applied;'));
+  assert.equal(load(['config.js'], { search: '?skyclock=1' }).LE.config.clock.on, true);
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', SRC), 'utf8'));
+  assert.equal(lively.skyClock.value, false);
+  assert.ok(main.includes("case 'skyClock':"));
+});
+
+// ---- air traffic (3.0.0) ---------------------------------------------------------------------------------------------
+test('air traffic: light, normal or busy is about 30, 120 or 300 airliners in 24 hours, a third as often in the small hours', () => {
+  // a whole day for each, in ten-second steps, with the real airliners (their time in sight and their trails)
+  for (const [level, perDay] of [['light', 30], ['normal', 120], ['busy', 300]]) {
+    let flown = 0;
+    let small = 0;
+    const days = 4;
+    for (let day = 0; day < days; day++) {
+      const { life, state, view } = testLife(0, {}, 100 + day);
+      life._view = view;
+      life.airTraffic = level;
+      const made = life._newPlane.bind(life);
+      life._newPlane = (s, shown) => {
+        const p = made(s, shown);
+        flown++;
+        const h = s.now.getHours() + s.now.getMinutes() / 60;
+        if (h < 5 || h >= 23.5) small++;
+        return p;
+      };
+      const t0 = state.now.getTime();
+      for (let t = 0; t < 86400; t += 10) {
+        state.now = new Date(t0 + t * 1000);
+        life._stepPlanes(10, state);
+      }
+    }
+    const a = flown / days;
+    assert.ok(Math.abs(a - perDay) / perDay < 0.15, `${level}: ${a.toFixed(0)} a day, said ${perDay}`);
+    // 5.5 hours at a third of the day's rate: 1/12 of the day's planes
+    // (a light day has too few to tell, and each test day starts with one due)
+    if (level !== 'light') assert.ok(Math.abs(small / flown - 1 / 12) < 0.035, `${level}: ${((100 * small) / flown).toFixed(1)} % of them between 23:30 and 05:00`);
+  }
+  const { LE } = load(['engine/life.js']);
+  assert.equal(LE.Life.AIR.normal.perDay, 120);
+  assert.ok(Math.abs(LE.Life.airGap('normal', 12) - 610) < 1, 'normal is as it was: one every 5 to 15 minutes by day');
+  assert.equal(LE.Life.airGap('busy', 2), LE.Life.airGap('busy', 12) * 3);
+  // from the address, the app, Lively and the test panel
+  assert.equal(load(['config.js'], { search: '?air=busy' }).LE.config.air, 'busy');
+  assert.equal(load(['config.js']).LE.config.air, 'normal');
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', SRC), 'utf8'));
+  assert.deepEqual(lively.airTraffic.items, ['Light: about 30 a day', 'Normal: about 120 a day', 'Busy: about 300 a day']);
+  const main = readFileSync(new URL('main.js', SRC), 'utf8');
+  assert.ok(main.includes("case 'airTraffic':") && main.includes("life.airTraffic = cfg.air || 'normal';"));
+  const hs = readFileSync(new URL('services/host.js', SRC), 'utf8');
+  assert.ok(hs.includes("window.livelyPropertyListener('airTraffic', air);"));
+  const cs = readFileSync(new URL('../host/LivingEarthHost.cs', SRC), 'utf8');
+  assert.ok(cs.includes('js.Append(", air: ").Append(Js(settings.AirTraffic));') && cs.includes('"Busy: about 300 a day"'));
+});
+
+// ---- the neon weather dashboard (3.0.0) -------------------------------------------------------------------------------
+/** A forecast as Open-Meteo gives it: three days of hours from the PC's midnight, warmest at 14:00, rain on the second afternoon. */
+function forecastFixture({ chance = true } = {}) {
+  const m = new Date();
+  m.setHours(0, 0, 0, 0);
+  const t0 = Math.floor(m.getTime() / 1000);
+  const hourly = { time: [], temperature_2m: [], weather_code: [], cloud_cover: [], precipitation: [], wind_speed_10m: [], wind_direction_10m: [] };
+  if (chance) hourly.precipitation_probability = [];
+  for (let i = 0; i < 72; i++) {
+    const h = i % 24;
+    const day = Math.floor(i / 24);
+    const wet = day === 1 && h >= 13 && h <= 17;
+    hourly.time.push(t0 + i * 3600);
+    hourly.temperature_2m.push(18 + day + 8 * Math.cos(((h - 14) / 24) * 2 * Math.PI));
+    hourly.weather_code.push(wet ? 63 : day === 2 ? 3 : 1);
+    hourly.cloud_cover.push(wet ? 100 : day === 2 ? 90 : 10);
+    hourly.precipitation.push(wet ? 1.5 : 0);
+    hourly.wind_speed_10m.push(10);
+    hourly.wind_direction_10m.push(90);
+    if (chance) hourly.precipitation_probability.push(wet ? 80 : day === 1 ? 30 : 5);
+  }
+  const days = [0, 1, 2].map((d) => t0 + d * 86400);
+  return { hourly, daily: { time: days, sunrise: days.map((t) => t + 6 * 3600), sunset: days.map((t) => t + 18 * 3600) } };
+}
+
+test('the dashboard\'s forecast: the next eight hours with the chance of rain, and three days with their high, low and weather', () => {
+  const { weather } = newWeather(undefined);
+  weather.lat = 27.8;
+  weather.lon = 86.7;
+  assert.ok(weather.url().includes('precipitation_probability'), 'the chance of rain is asked for');
+  assert.deepEqual([...weather.hoursAhead()], [], 'nothing without a forecast');
+  assert.deepEqual([...weather.days()], []);
+  weather.data = Object.assign({ fetchedAt: Date.now() }, forecastFixture());
+  const now = new Date();
+  now.setHours(10, 20, 0, 0);
+  const hours = weather.hoursAhead(now.getTime(), 8);
+  assert.equal(hours.length, 8);
+  assert.equal(new Date(hours[0].time).getHours(), 10, 'the hour under way first');
+  assert.equal(new Date(hours[7].time).getHours(), 17);
+  assert.equal(hours[0].rainChance, 5);
+  assert.equal(hours[0].night, false);
+  now.setHours(19, 30);
+  assert.equal(weather.hoursAhead(now.getTime(), 1)[0].night, true, 'after sunset: night, for the moon in its icon');
+  now.setHours(10, 20);
+  const days = weather.days(now.getTime(), 3);
+  assert.equal(days.length, 3);
+  near(days[0].max, 26, 0.01, 'today\'s high');
+  near(days[0].min, 10.1, 0.2, 'and low');
+  assert.equal(days[0].code, 0, 'a clear day');
+  assert.equal(days[1].code, 63, 'rain for five hours: a rainy day');
+  assert.equal(days[1].rainChance, 80);
+  near(days[1].precip, 7.5, 1e-9);
+  assert.equal(days[2].code, 3, 'overcast all day');
+  // a forecast saved before 3.0.0 has no chance of rain: none is shown, and nothing breaks
+  weather.data = Object.assign({ fetchedAt: Date.now() }, forecastFixture({ chance: false }));
+  assert.equal(weather.hoursAhead(now.getTime(), 8)[0].rainChance, null);
+  assert.equal(weather.days(now.getTime(), 3)[1].rainChance, null);
+  // without the place's days, the PC's
+  weather.data.daily = { time: [], sunrise: [], sunset: [] };
+  assert.equal(weather.days(now.getTime(), 3).length, 3);
+});
+
+test('the neon dashboard: what it shows of the weather now, the hours and the days, its glow, and the place written safely', () => {
+  const { LE, ctx } = load(['config.js', 'services/storage.js', 'services/astronomy.js', 'services/weather.js', 'ui/overlay.js', 'ui/dashboard.js']);
+  const D = LE.Dashboard;
+  const ws = new LE.WeatherService(LE.config.weather);
+  ws.data = Object.assign({ fetchedAt: Date.now() }, forecastFixture());
+  const now = new ctx.Date();
+  now.setHours(10, 20, 0, 0);
+  const fc = { hours: ws.hoursAhead(now.getTime(), 8), days: ws.days(now.getTime(), 3) };
+  const rec = { temp: 21.4, feelsLike: 23.2, code: 2, humidity: 64, windSpeed: 14, windDir: 45, gusts: 26, visibility: 8200, cloud: 40, precip: 0 };
+  const state = { astro: { sunAltDeg: 35, times: { sunrise: new Date(2026, 4, 15, 5, 12), sunset: new Date(2026, 4, 15, 18, 40) }, moonPhaseName: 'Waxing gibbous', moonFraction: 0.78 } };
+  const ui = { tempUnit: 'C', clock24h: true };
+  const m = D.model(now, state, rec, { locationName: 'Namche <Bazaar>', status: 'Live', source: 'live' }, fc, ui);
+  assert.equal(m.label, 'LIVE WEATHER');
+  assert.ok(m.live);
+  assert.equal(m.time, '10:20');
+  assert.equal(m.temp, '21°');
+  assert.equal(m.cond, 'Partly cloudy');
+  assert.equal(m.feels, 'Feels like 23°');
+  assert.equal(m.hi, '26°');
+  assert.equal(m.lo, '10°');
+  assert.equal(m.icon, 'partly');
+  const wind = m.tiles.find((t) => t.k === 'Wind');
+  assert.equal(wind.v, '14');
+  assert.equal(wind.s, 'NE · gusts 26');
+  assert.equal(wind.arrow, 225, 'the arrow points where the wind blows: from the north-east to the south-west');
+  assert.equal(m.tiles.find((t) => t.k === 'Visibility').v, '8.2');
+  assert.equal(m.tiles.find((t) => t.k === 'Rain').v, '5', 'no rain now: the chance of it this hour');
+  near(+m.tiles.find((t) => t.k === 'Dew point').v.replace('°', ''), 14, 1, 'with no air quality, the dew point');
+  assert.equal(m.hours.length, 8);
+  assert.deepEqual([...m.hours.map((h) => h.h)], ['10', '11', '12', '13', '14', '15', '16', '17']);
+  assert.ok(m.hours.every((h) => h.rain === ''), 'a 5 % chance is not worth a drop');
+  assert.deepEqual([...m.days.map((d) => d.name)].slice(0, 2), ['TODAY', 'TOMORROW']);
+  assert.equal(m.days[1].icon, 'rain');
+  assert.equal(m.days[1].rain, '80%');
+  assert.equal(m.moon, 'Waxing gibbous · 78%');
+  // with WeatherAPI's air quality, in °F, 12-hour
+  const m2 = D.model(now, state, Object.assign({}, rec, { aqi: 2, pm25: 31 }), { locationName: 'X', source: 'live' }, fc, { tempUnit: 'F', clock24h: false });
+  assert.equal(m2.temp, '71°');
+  assert.equal(m2.time, '10:20');
+  assert.equal(m2.ampm, 'AM');
+  const air = m2.tiles.find((t) => t.k === 'Air');
+  assert.ok(air && air.v === 'Moderate' && air.s === 'PM2.5 31');
+  assert.equal(m2.hours[0].h, '10a');
+  // the HTML: the place written as text, the line through eight points, a pulse only on the live dot
+  const h = D.html(m);
+  assert.ok(h.includes('Namche &lt;Bazaar&gt;') && !h.includes('<Bazaar>'), 'a place name is never read as HTML');
+  assert.equal((h.match(/class="d-pt/g) || []).length, 8);
+  assert.ok(h.includes('rotate(225deg)'));
+  assert.ok(h.includes('class="d-dot on"'));
+  // a preview, or no forecast: no hours or days, and it says so
+  const p = D.model(now, state, rec, { locationName: 'X', source: 'preview' }, null, ui);
+  assert.ok(p.label === 'PREVIEW' && !p.live && p.hours.length === 0 && p.days.length === 0 && p.hi === '');
+  assert.ok(!D.html(p).includes('d-line'));
+  assert.equal(D.model(now, state, null, { source: 'none' }, null, ui).cond, 'No weather data yet');
+  // its glow: by the time of day, or as chosen; and its settings kept in range
+  assert.deepEqual([...D.accentFor('auto', 30)], [...D.ACCENTS.cyan]);
+  assert.deepEqual([...D.accentFor('auto', 3)], [...D.ACCENTS.amber], 'the sun low');
+  assert.deepEqual([...D.accentFor('auto', -8)], [...D.ACCENTS.magenta], 'dusk');
+  assert.deepEqual([...D.accentFor('auto', -30)], [...D.ACCENTS.ice], 'night');
+  assert.deepEqual([...D.accentFor('lime', -30)], [...D.ACCENTS.lime]);
+  const s = D.sanitize({ style: 'neon', accent: 'pink', opacity: 0.1, dimNight: 'yes' });
+  assert.ok(s.style === 'neon' && s.accent === 'auto' && s.opacity === 0.3 && s.dimNight === true);
+  assert.equal(D.sanitize(null).style, 'classic', 'Classic unless chosen');
+});
+
+test('the neon dashboard says what comes next: rain on the way or the hour it stops, the sun setting or rising, a meteor shower\'s night', () => {
+  const { LE, ctx } = load(['services/astronomy.js', 'ui/overlay.js', 'ui/dashboard.js']);
+  const D = LE.Dashboard;
+  const at = (mo, d, h, m = 0) => new ctx.Date(2026, mo, d, h, m);
+  // eight hours of forecast from hour h0 of a day in May, dry and partly cloudy unless said otherwise
+  const hours = (mo, d, h0, o = {}) =>
+    Array.from({ length: 8 }, (_, i) => {
+      const t = at(mo, d, h0 + i);
+      return { time: t.getTime(), temp: 15, code: 2, rainChance: 10, precip: 0, cloud: 40, night: t.getHours() < 5 || t.getHours() >= 19, ...(o[h0 + i] || {}) };
+    });
+  const dry = { code: 2, precip: 0 };
+  const noSun = { astro: { times: {} } };
+  const say = (now, o = {}) => D.nextLines(now, o.state || noSun, o.rec || dry, o.fc || null, o.ui || { clock24h: false }, o.info || null);
+  const text = (now, o) => [...say(now, o).map((l) => l.text)];
+  const noon = at(4, 15, 12, 20);
+  // rain on the way: the first hour with a good chance of it, at an hour's precision, as the forecast has it
+  assert.deepEqual(text(noon, { fc: { hours: hours(4, 15, 12, { 15: { code: 61, rainChance: 70 } }) } }), ['Rain likely from about 3 PM']);
+  assert.equal(say(noon, { fc: { hours: hours(4, 15, 12, { 15: { code: 61, rainChance: 70 } }) } })[0].icon, 'rain');
+  assert.deepEqual(text(noon, { fc: { hours: hours(4, 15, 12, { 15: { code: 61, rainChance: 70 } }) }, ui: { clock24h: true } }), ['Rain likely from about 15:00']);
+  assert.deepEqual(text(noon, { fc: { hours: hours(4, 15, 12, { 12: { code: 95, rainChance: 60 } }) } }), ['Thunderstorms likely within the hour'], 'the hour under way');
+  assert.deepEqual(text(noon, { fc: { hours: hours(4, 15, 12, { 14: { code: 73, rainChance: null, precip: 0.6 } }) } }), ['Snow likely from about 2 PM'], 'no chance given: by the amount');
+  assert.deepEqual(text(noon, { fc: { hours: hours(4, 15, 12, { 15: { code: 61, rainChance: 30 } }) } }), [], 'a small chance: not worth a line');
+  // while it rains: the first dry hour
+  const wet = { 12: { code: 63, rainChance: 90, precip: 1.4 }, 13: { code: 61, rainChance: 70 }, 14: { code: 3, rainChance: 20 } };
+  const stops = say(noon, { rec: { code: 63, precip: 1.2 }, fc: { hours: hours(4, 15, 12, wet) } });
+  assert.deepEqual([stops[0].text, stops[0].icon], ['Drier from about 2 PM', 'partly']);
+  assert.deepEqual(text(noon, { rec: { code: 63, precip: 1.2 }, fc: { hours: hours(4, 15, 12, { 12: { code: 63, rainChance: 90 }, 19: { code: 61, rainChance: 90 } }).map((r) => ({ ...r, code: 63, rainChance: 90 })) } }), [], 'raining all along: nothing to add');
+  // the sun: setting or rising within three hours, with the golden light still to come
+  const sun = { astro: { times: { sunrise: at(4, 15, 5, 15), sunset: at(4, 15, 18, 40), goldenEveningStart: at(4, 15, 17, 52) } } };
+  assert.deepEqual(text(at(4, 15, 17, 28), { state: sun }), ['Sunset in 1 h 12 min · golden light from 5:52 PM']);
+  assert.equal(say(at(4, 15, 17, 28), { state: sun })[0].icon, 'sunset');
+  assert.deepEqual(text(at(4, 15, 18, 0), { state: sun }), ['Sunset in 40 min'], 'the golden light already here');
+  assert.deepEqual(text(at(4, 15, 4, 30), { state: sun }), ['Sunrise in 45 min']);
+  assert.deepEqual(text(at(4, 15, 14, 0), { state: sun }), [], 'sunset still 4 h 40 min off');
+  assert.deepEqual(text(at(4, 15, 15, 40), { state: sun }), ['Sunset in 3 h · golden light from 5:52 PM']);
+  // a strong shower peaking in the coming night: the Geminids (peak 14 December, before dawn) seen on the evening of the
+  // 13th, the evening before, and before dawn on the 14th; not after
+  assert.deepEqual(text(at(11, 13, 20, 0)), ['Geminids peak tonight · best after midnight']);
+  assert.equal(say(at(11, 13, 20, 0))[0].icon, 'meteor');
+  assert.deepEqual(text(at(11, 12, 20, 0)), ['Geminids peak tomorrow night · best after midnight']);
+  assert.deepEqual(text(at(11, 13, 9, 0)), ['Geminids peak tonight · best after midnight'], 'from the morning');
+  assert.deepEqual(text(at(11, 14, 3, 0)), ['Geminids peak tonight · best after midnight'], 'the night under way');
+  assert.deepEqual(text(at(11, 14, 20, 0)), [], 'the night after: over');
+  assert.deepEqual(text(at(11, 13, 20, 0), { fc: { hours: hours(11, 13, 20).map((r) => ({ ...r, cloud: 90 })) } }), ['Geminids peak tonight, if the clouds clear']);
+  assert.deepEqual(text(at(11, 13, 20, 0), { info: { lat: -45 } }), [], 'too far south: its radiant stays low');
+  assert.deepEqual(text(at(11, 13, 20, 0), { info: { lat: 27.7 } }).length, 1, 'in Nepal: seen');
+  assert.deepEqual(text(at(3, 21, 20, 0)), [], 'a weak shower (the Lyrids): no line');
+  // the most useful first, and never more than two
+  const all = say(at(11, 13, 15, 10), {
+    state: { astro: { times: { sunset: at(11, 13, 17, 20), goldenEveningStart: at(11, 13, 16, 40) } } },
+    fc: { hours: hours(11, 13, 15, { 18: { code: 61, rainChance: 80 } }) },
+  });
+  assert.deepEqual([...all.map((l) => l.icon)], ['rain', 'sunset']);
+  // in the dashboard: a row between the tiles and the next hours, written as text; none with nothing to say
+  const m = D.model(at(11, 13, 20, 0), noSun, dry, { locationName: 'X', source: 'live', lat: 27.7 }, { hours: hours(11, 13, 20), days: [] }, { clock24h: false });
+  assert.deepEqual([...m.next.map((l) => l.text)], ['Geminids peak tonight · best after midnight']);
+  const h = D.html(m);
+  assert.ok(h.indexOf('d-tiles') < h.indexOf('d-next') && h.indexOf('d-next') < h.indexOf('Next hours'), 'under the tiles, above the hours');
+  assert.ok(h.includes('class="d-ni"') && h.includes('<span>Geminids peak tonight · best after midnight</span>'));
+  assert.ok(!D.html(D.model(at(4, 15, 12, 20), noSun, dry, { source: 'live' }, null, {})).includes('d-next'));
+  assert.ok(readSrc('main.js').includes('source, lat: location.lat };'), 'main.js gives it the latitude');
+  // the scene's meteors read the same table
+  assert.ok(LE.astronomy.SHOWERS.some((s) => s.name === 'Geminids' && s.zhr >= 100));
+  assert.ok(readSrc('engine/life.js').includes('LE.astronomy && LE.astronomy.SHOWERS') && !readSrc('engine/life.js').includes('const SHOWERS'));
+});
+
+test('the neon dashboard takes the classic panel\'s place, is drawn again only when it changes, and pulses only while the scene animates', () => {
+  const { LE, ctx } = load(['config.js', 'services/astronomy.js', 'services/weather.js', 'ui/overlay.js', 'ui/dashboard.js']);
+  let writes = 0;
+  const made = [];
+  ctx.document.createElement = () => {
+    const el = {
+      style: { setProperty() {} },
+      classes: new Set(),
+      setAttribute() {},
+      getBoundingClientRect: () => ({ left: 1400, top: 500, width: 468, height: 430 }),
+    };
+    el.classList = { toggle: (c, on) => (on ? el.classes.add(c) : el.classes.delete(c)) };
+    let inner = '';
+    Object.defineProperty(el, 'innerHTML', { get: () => inner, set: (v) => ((inner = v), writes++) });
+    made.push(el);
+    return el;
+  };
+  const cfg = LE.config;
+  const panel = { style: {}, querySelectorAll: () => [] };
+  const overlay = new LE.Overlay(panel, cfg);
+  const dash = new LE.Dashboard({ appendChild() {} }, cfg);
+  overlay.onApply = () => dash.apply();
+  assert.ok(overlay.shown() && !dash.shown() && dash.el.style.display === 'none', 'Classic to start with');
+  dash.set({ style: 'neon' });
+  overlay.apply();
+  assert.ok(!overlay.shown() && panel.style.display === 'none' && dash.shown() && dash.el.style.display === '', 'the dashboard in its place');
+  assert.ok(dash.el.className.includes('pos-right-bottom') && dash.el.className.includes('size-medium'), 'in the panel\'s corner, at its size');
+  const now = new ctx.Date(2026, 4, 15, 10, 20, 5);
+  const state = { astro: { sunAltDeg: 35, times: {} } };
+  const rec = { temp: 20, code: 1 };
+  dash.update(now, state, rec, { source: 'live' }, null, false);
+  assert.equal(writes, 1);
+  dash.update(new ctx.Date(2026, 4, 15, 10, 20, 45), state, rec, { source: 'live' }, null, false);
+  assert.equal(writes, 1, 'the same minute and weather: the page is not touched');
+  dash.update(new ctx.Date(2026, 4, 15, 10, 21, 0), state, rec, { source: 'live' }, null, false);
+  assert.equal(writes, 2, 'a new minute');
+  assert.ok(!dash.el.classes.has('anim'), 'held still or paused: the live dot does not pulse');
+  dash.update(new ctx.Date(2026, 4, 15, 10, 21, 1), state, rec, { source: 'live' }, null, true);
+  assert.ok(dash.el.classes.has('anim'), 'while the scene animates it does');
+  assert.equal(writes, 2);
+  dash.update(now, { astro: { sunAltDeg: -20, times: {} } }, rec, { source: 'live' }, null, false);
+  assert.equal(dash.el.style.opacity, String(Math.round(0.94 * 0.72 * 1000) / 1000), 'dimmer at night');
+  const r = dash.rect();
+  assert.ok(r && r.width === 468, 'its box, for the moon to keep out from under');
+  cfg.ui.showPanel = false;
+  dash.apply();
+  assert.ok(!dash.shown() && dash.el.style.display === 'none' && dash.rect() === null, 'the panel off: no dashboard either');
+  // the page and the app hand it its settings; the forecast only with real weather
+  const main = readFileSync(new URL('main.js', SRC), 'utf8');
+  assert.ok(main.includes("if (source !== 'live' && source !== 'recent' && source !== 'forecast') return null;"));
+  assert.ok(main.includes("case 'panelStyle':") && main.includes("case 'dashAccent':") && main.includes('if (dashboard) add(dashboard.rect());'));
+  const hs = readFileSync(new URL('services/host.js', SRC), 'utf8');
+  assert.ok(hs.includes('if (window.leSetDash && options.dash) window.leSetDash(options.dash);'));
+  assert.equal(load(['config.js'], { search: '?panelstyle=neon' }).LE.config.dash.style, 'neon');
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', SRC), 'utf8'));
+  assert.deepEqual(lively.panelStyle.items, ['Classic panel', 'Neon weather dashboard']);
+  assert.equal(lively.dashAccent.items.length, LE.Dashboard.ACCENT_NAMES.length);
+  const cs = readFileSync(new URL('../host/LivingEarthHost.cs', SRC), 'utf8');
+  assert.ok(cs.includes('js.Append(", dash: ").Append(settings.Dash.Js());'));
+  const css = readFileSync(new URL('styles/main.css', SRC), 'utf8');
+  const dashCss = css.slice(css.indexOf('.dash {'), css.indexOf('/* ---------- test panel'));
+  assert.ok(!/backdrop-filter|mix-blend-mode/.test(dashCss), 'no blur or blending over the moving scene');
+  assert.ok(/\.dash\.anim \.d-dot\.on \{\s*animation/.test(dashCss) && (dashCss.match(/animation:/g) || []).length === 1, 'the one animation, only with .anim');
+});
+
+test('the moon keeps out from under each of several places: the panel and the clock in the sky', () => {
+  const { LE } = newEnv();
+  const E = LE.Environment;
+  const panel = { x0: 0.8, y0: 0.5, x1: 0.97, y1: 0.92 };
+  const clock = { x0: 0.05, y0: 0.08, x1: 0.3, y1: 0.3 };
+  const one = [...E.moonShown(-50 * DEG, 18 * DEG, MOON_VIEW, 0, clock)];
+  const both = [...E.moonShown(-50 * DEG, 18 * DEG, MOON_VIEW, 0, [panel, clock])];
+  assert.ok(Math.abs(one[0] - both[0]) < 1e-9, 'a place on the other side changes nothing');
+  const free = [...E.moonShown(-50 * DEG, 18 * DEG, MOON_VIEW, 0, null)];
+  assert.ok(one[0] > free[0] + 0.01, `moved out from under the clock: ${(free[0] / DEG).toFixed(1)} to ${(one[0] / DEG).toFixed(1)} degrees`);
+  const env = new LE.Environment(LE.config);
+  env.setMoonView(MOON_VIEW, [panel, clock]);
+  const at = env._astroAt;
+  env._astroAt = 5;
+  env.setMoonView(MOON_VIEW, [panel, clock]);
+  assert.equal(env._astroAt, 5, 'the same places: nothing to work out again');
+  env.setMoonView(MOON_VIEW, [panel]);
+  assert.ok(env._astroAt < 0 && at < 0, 'one gone: worked out again');
+});
+
+// ---- screens not alike: a landscape screen beside a portrait one (3.0.0) --------------------------------------------
+// The user (2026-12-03): "some have two monitor one horizontal one vertical, make sure you optimize the wallpaper also
+// for that setup". 1920x1080 beside 1080x1920, top edges level (as Windows puts a screen turned upright): a 3000x1920
+// box with a 1920x840 corner under the landscape screen that no one sees. Taskbars 48 px at each screen's bottom.
+const LP = '3000x1920_0.0.1920.1080.0.0.1920.1032.1_1920.0.1080.1920.1920.0.1080.1872.0';
+// the portrait one on the left, bottom edges level, the landscape one Windows' main
+const PL = { w: 3000, h: 1920, list: [[0, 0, 1080, 1920, 0, 0, 1080, 1872, 0], [1080, 840, 1920, 1080, 1080, 840, 1920, 1032, 1]] };
+const close = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
+const plain = (o) => JSON.parse(JSON.stringify(o)); // out of the page's sandbox, to compare
+
+test('screens: the app says where they are, in the address or state.js; the page reads them as its own pixels', () => {
+  const { LE } = load(['services/screens.js']);
+  const S = LE.Screens;
+  const a = S.sanitize(LP);
+  assert.equal(a.w, 3000);
+  assert.deepEqual([...a.list[1]], [1920, 0, 1080, 1920, 1920, 0, 1080, 1872, 0]);
+  assert.deepEqual(JSON.parse(JSON.stringify(S.sanitize(PL))), JSON.parse(JSON.stringify(PL)), 'the object form');
+  for (const bad of ['', 'x', '3000x1920', '3000x1920_1.2', { w: 0, h: 1, list: [[0, 0, 1, 1]] }, { w: 10, h: 10, list: [[0, 0, -1, 5]] }, null, 5]) {
+    assert.equal(S.sanitize(bad), null, `not usable: ${JSON.stringify(bad)}`);
+  }
+  // a page at 200 %: half the pixels each way
+  const L = S.list(1500, 960, a);
+  assert.deepEqual([L[1].left, L[1].top, L[1].width, L[1].height, L[1].work.bottom], [960, 0, 540, 960, 936]);
+  assert.equal(L[0].primary, true);
+  assert.ok(S.set(LP) && !S.set(LP) && S.known(), 'a change is told once');
+  assert.ok(S.set(null) && !S.known());
+  // without the app: as before, alike screens side by side when wider than 2.5:1
+  assert.equal(S.list(3840, 1080, null).length, 2);
+  assert.equal(S.list(1920, 1080, null).length, 1);
+  assert.equal(S.list(3840, 1080, null, 48)[1].work.bottom, 1032);
+  // how much of the page they show: the dead corner is not drawn, and the pixel budget counts only the screens
+  assert.ok(close(S.seenShare(S.list(3000, 1920, a), 3000, 1920), (1920 * 1080 * 2) / (3000 * 1920)));
+  assert.equal(S.seenShare(S.list(3840, 1080, null), 3840, 1080), 1);
+});
+
+test('screens alike in a row are framed as always; a landscape one beside a portrait one frames on the landscape one', () => {
+  const { LE } = load(['services/screens.js']);
+  const S = LE.Screens;
+  // two alike, side by side (the user's own): no change at all
+  const two = S.list(3840, 1080, S.sanitize('3840x1080_0.0.1920.1080.0.0.1920.1032.1_1920.0.1920.1080.1920.0.1920.1032.0'));
+  assert.ok(S.alike(two));
+  const f2 = S.frame(two, 3840, 1080, 0.4);
+  assert.deepEqual([f2.alike, f2.mainH, f2.horizonY, f2.rects, f2.treeU, f2.key], [true, 1, 0.4, null, null, 'alike']);
+  // two alike, one lower than the other: not a row
+  assert.ok(!S.alike(S.list(3840, 1280, S.sanitize('3840x1280_0.0.1920.1080_1920.200.1920.1080'))));
+
+  // landscape left, portrait right, top edges level
+  const L = S.list(3000, 1920, S.sanitize(LP));
+  assert.ok(!S.alike(L));
+  assert.equal(S.main(L), L[0], 'the landscape one');
+  const f = S.frame(L, 3000, 1920, 0.4);
+  assert.ok(close(f.mainH, 1080 / 1920), 'the angle a pixel spans: as for a screen 1080 tall');
+  // the horizon 40% up the landscape screen, as on that screen alone: 648 px down it (it was 1152: below it, all sky)
+  assert.ok(close((1 - f.horizonY) * 1920, 648));
+  assert.ok(close(f.centre * 3000, 960), 'the great peak in its middle');
+  assert.ok(close(((f.treeU + 1) / 2) * 3000, 0.164 * 1920), 'the tree where it stands on one screen');
+  assert.ok(close((1 - f.roadBottom) * 1920, 1080), 'the road along its bottom');
+  assert.equal(f.clearCss, 48, 'clear of its own taskbar');
+  assert.deepEqual(plain(f.rects).map((r) => r.map((v) => +v.toFixed(4))), [[0, 0.4375, 0.64, 1], [0.64, 0, 1, 1]], 'the screens, the main one first');
+
+  // the portrait one on the left, bottom edges level: the main one is still the landscape one, wherever it is
+  const P = S.list(3000, 1920, S.sanitize(PL));
+  const g = S.frame(P, 3000, 1920, 0.4);
+  assert.equal(S.main(P), P[1]);
+  assert.ok(close((1 - g.horizonY) * 1920, 840 + 648));
+  assert.ok(close(g.centre * 3000, 1080 + 960) && close(g.roadBottom, 0));
+  assert.equal(g.rects[0][0], 1080 / 3000, 'the main one first');
+
+  // the largest landscape one is the main one; of two about as big, Windows' main one
+  const big = S.list(4480, 1440, S.sanitize('4480x1440_0.0.1920.1080.0.0.1920.1080.1_1920.0.2560.1440.1920.0.2560.1440.0'));
+  assert.equal(S.main(big).width, 2560);
+  const twins = S.list(3840, 1280, S.sanitize('3840x1280_0.200.1920.1080.0.200.1920.1080.0_1920.0.1920.1080.1920.0.1920.1080.1'));
+  assert.equal(S.main(twins).left, 1920);
+  // two upright: the larger (no landscape one)
+  assert.equal(S.main(S.list(2280, 1920, S.sanitize('2280x1920_0.0.1080.1920_1080.0.1200.1920'))).width, 1200);
+});
+
+test('screens not alike: the renderer frames the main screen as it would look alone, and the others go on from it', () => {
+  const { LE, ctx } = load(['services/screens.js', ...RENDER_FILES]);
+  const S = LE.Screens;
+  const cfg = LE.config;
+  const r = new LE.Renderer({}, cfg);
+  r.w = 3000;
+  r.h = 1920;
+  const before = r.viewInfo();
+  const key = r.sceneKey();
+  const turn = r.rangeTurn();
+  // alike: nothing changes
+  r.setFrame(S.frame(S.list(3000, 1920, null), 3000, 1920, 0.4));
+  assert.equal(r.screenFrame, null);
+  assert.deepEqual(r.viewInfo(), before);
+  assert.equal(r.sceneKey(), key);
+
+  r.setFrame(S.frame(S.list(3000, 1920, S.sanitize(LP)), 3000, 1920, 0.4));
+  const v = r.viewInfo();
+  const alone = (70.2 * Math.PI) / 180 / 1920; // 1920x1080 alone: 39.5 degrees for each screen height across
+  assert.ok(close(v.pxAng, alone, 1e-6), `a pixel spans what it does on that screen alone: ${v.pxAng} ${alone}`);
+  assert.ok(v.hfov > before.hfov * 1.6, `the view as wide as the screens: ${(v.hfov * 180) / Math.PI} degrees, was ${(before.hfov * 180) / Math.PI}`);
+  assert.ok(close(v.horizonY, 1 - 648 / 1920));
+  assert.ok(close(r.horizonY(), v.horizonY));
+  assert.notEqual(r.sceneKey(), key, 'a new bake');
+  // the great peak to the main screen's middle, and the compass with it, so the sun rises behind it as on one screen
+  assert.ok(close(r.rangeTurn(), (960 / 3000 - 0.5) * v.hfov) && r.rangeTurn() !== turn);
+  assert.ok(close(r.headingShift(), (r.rangeTurn() * 180) / Math.PI));
+  // the tree at the main screen's left, where it stands on one screen
+  const t = r.treeSite();
+  const a = Math.atan2(t[0], t[2]);
+  assert.ok(close(3000 / 2 + a / v.pxAng, 0.164 * 1920, 0.5), `the tree ${3000 / 2 + a / v.pxAng} px across`);
+  // nothing worked out off the screens: the shaders are told where they are
+  const set = {};
+  r._camera({ set: (k, val) => (set[k] = val) }, 3000, 1920);
+  assert.equal(set.uScreenN, 2);
+  assert.deepEqual([...set.uScreens].slice(0, 8).map((x) => +x.toFixed(4)), [0, 0.4375, 0.64, 1, 0.64, 0, 1, 1]);
+  assert.ok(close(set.uHorizonY, v.horizonY) && close(set.uHFov, v.hfov));
+  r.setFrame(null);
+  const plain = {};
+  r._camera({ set: (k, val) => (plain[k] = val) }, 3000, 1920);
+  assert.equal(plain.uScreenN, 0, 'alike: all of it is seen');
+  // the environment turns the compass by headingShift
+  const envSrc = readSrc('engine/environment.js');
+  assert.ok(envSrc.includes('const heading = cfg.render.heading - (this.headingShift || 0);'));
+  const main = readSrc('main.js');
+  assert.ok(main.includes('renderer.setFrame(f);') && main.includes('env.headingShift = renderer.headingShift();'));
+  // the road along the main screen's bottom, clear of its taskbar
+  const rs = readSrc('engine/renderer.js');
+  assert.ok(rs.includes('const bottom = (this.screenFrame ? this.screenFrame.roadBottom : 0) * v.h - v.horizonY * v.h;'));
+  assert.ok(rs.includes('f && f.clearCss != null ? f.clearCss'));
+  void ctx;
+});
+
+test('screens not alike: the shaders work out nothing off the screens, and the exposure meter counts only what is seen', () => {
+  const chunks = readSrc('engine/shaders/chunks.js');
+  assert.ok(chunks.includes('uniform vec4 uScreens[4];') && chunks.includes('bool unseen(vec2 fc, float m)'));
+  const bake = readSrc('engine/shaders/bake.js');
+  assert.ok(/void main\(\) \{\n  vec2 fc = gl_FragCoord\.xy;\n[^\n]*\n  if \(unseen\(fc, 3\.0\)\) \{\n    o0 = vec4\(0\.0, 0\.0, -1\.0, 1\.0\);/.test(bake), 'the bake: open sky there, so nothing is looked for there');
+  const comp = readSrc('engine/shaders/composite.js');
+  assert.ok(comp.includes('if (unseen(fc, 1.0)) {') && comp.includes('fc = clamp(fc, r.xy + 0.5, r.zw - 0.5);'), 'black, and the meter looks at the main screen');
+  assert.ok(comp.indexOf('if (unseen(fc, 1.0))') < comp.indexOf('vec3 col = landOrSky(ic, rd, g0);'), 'before any of the work');
+  const vol = readSrc('engine/shaders/volume.js');
+  assert.ok(vol.includes('if (unseen(fcf, 3.0 * uRes.x / uVolRes.x)) {'), 'the clouds: none there, with a margin for the scene sampling between texels');
+  // the page: the screens first, from the app; the canvas sized for what is seen
+  const hs = readSrc('services/host.js');
+  assert.ok(hs.indexOf('window.leSetScreens(options.screens || null)') < hs.indexOf('window.leSetLocation(p)'));
+  const html = readFileSync(new URL('../index.html', SRC), 'utf8');
+  assert.ok(html.indexOf('src/services/screens.js') > html.indexOf('src/config.js') && html.indexOf('src/services/screens.js') < html.indexOf('src/engine/renderer.js'));
+  assert.equal(load(['config.js'], { search: `?screens=${LP}` }).LE.config.screens, LP);
+  const main = readSrc('main.js');
+  assert.ok(main.includes('cfg.render.maxPixels / Math.max(1, w * h * Math.max(seen, 0.25))'));
+});
+
+test('screens not alike: the weather panel goes in a screen\'s corner, and what is moved stays on a screen', () => {
+  const { LE, ctx } = load(['services/screens.js', 'ui/dashboard.js']);
+  const S = LE.Screens;
+  ctx.innerWidth = 3000;
+  ctx.innerHeight = 1920;
+  const L = S.list(3000, 1920, S.sanitize(LP));
+  // the page's bottom left corner is on no screen: the landscape screen's, above its taskbar
+  assert.deepEqual(plain(S.corner('left-bottom', 340, 300, L)), { left: 44, top: 1080 - 86 - 300 });
+  assert.deepEqual(plain(S.corner('right-bottom', 340, 300, L)), { left: 3000 - 44 - 340, top: 1920 - 86 - 300 });
+  assert.deepEqual(plain(S.corner('right-top', 340, 300, L)), { left: 3000 - 44 - 340, top: 40 });
+  assert.deepEqual(plain(S.corner('left-top', 340, 300, L)), { left: 44, top: 40 });
+  // in the dead corner: onto the landscape screen, the nearest; across the gap: onto the one most of it is on
+  assert.deepEqual(plain(S.keepOn({ left: 100, top: 1500, width: 300, height: 200 }, L)), { left: 100, top: 880 });
+  assert.deepEqual(plain(S.keepOn({ left: 1800, top: 300, width: 300, height: 200 }, L)), { left: 1920, top: 300 });
+  assert.deepEqual(plain(S.keepOn({ left: 1500, top: 300, width: 300, height: 200 }, L)), { left: 1500, top: 300 }, 'already on one');
+
+  // the panel itself
+  S.set(LP);
+  const el = { className: '', style: {}, getBoundingClientRect: () => ({ width: 340, height: 300 }) };
+  LE.Dashboard.placePanel(el, 'panel', { panelPosition: 'left-bottom', panelSize: 'medium' }, null);
+  assert.equal(el.className, 'panel pos-free size-medium');
+  assert.deepEqual([el.style.left, el.style.top], ['44px', `${1080 - 86 - 300}px`]);
+  LE.Dashboard.placePanel(el, 'panel', { panelPosition: 'left-bottom', panelSize: 'medium' }, { x: 0.05, y: 0.8 });
+  assert.deepEqual([el.style.left, el.style.top], ['150px', `${1080 - 300}px`], 'moved there by hand: kept on the screen');
+  S.set(null);
+  ctx.innerWidth = 3840;
+  ctx.innerHeight = 1080;
+  LE.Dashboard.placePanel(el, 'panel', { panelPosition: 'left-bottom', panelSize: 'medium' }, null);
+  assert.deepEqual([el.className, el.style.left, el.style.top], ['panel pos-left-bottom size-medium', '', ''], 'alike: its corner as always');
+  // the clock and the billboard are kept on a screen the same way
+  const ck = readSrc('ui/skyclock.js');
+  assert.equal((ck.match(/onScreen\((L|B), \1\.w, \1\.h\);/g) || []).length, 2);
+  // the start card on each screen, in its middle
+  const main = readSrc('main.js');
+  assert.ok(main.includes("veil.classList.toggle('screens', n > 1 && !alike);") && main.includes('left: `${Math.round(s.left + s.width / 2)}px`'));
+});
+
+test('arranging snaps to each screen\'s own edges and middle, and never across the gap or into the dead corner', () => {
+  const { LE } = load(['services/screens.js', 'ui/widgets.js']);
+  const { place } = LE.Widgets;
+  const S = LE.Screens;
+  const L = S.list(3000, 1920, S.sanitize(LP));
+  // dropped across the gap, mostly on the portrait one: all on it
+  assert.equal(place(1800, 500, 300, 200, 3000, 1920, L).left, 1920);
+  // near the portrait screen's foot: snaps 24 px above it
+  assert.equal(place(2300, 1690, 300, 200, 3000, 1920, L).top, 1920 - 24 - 200);
+  // in the dead corner under the landscape one: onto it
+  assert.equal(place(200, 1500, 300, 200, 3000, 1920, L).top, 1080 - 200);
+  // near the landscape one's middle line
+  assert.equal(place(800, 438, 300, 200, 3000, 1920, L).top, (1080 - 200) / 2);
+  // as before with a number of screens side by side
+  assert.equal(place(1800, 300, 300, 200, 3840, 1080, 2).left, 1920, 'mostly on the right one');
+  assert.equal(place(1700, 300, 300, 200, 3840, 1080, 2).left, 1920 - 300, 'mostly on the left one');
+  assert.equal(place(30, 30, 300, 200, 3840, 1080).left, 24);
+  const ws = readSrc('ui/widgets.js');
+  assert.ok(ws.includes('const n = LE.Screens ? LE.Screens.now() : LE.SkyPic ? LE.SkyPic.screens(W, H) : 1;'));
+});
+
+test('the sky picture "on each screen" fills each screen\'s own sky when they are not alike', () => {
+  const { LE } = load(['services/screens.js', 'engine/skypic.js']);
+  const S = LE.Screens;
+  const f = S.frame(S.list(3000, 1920, S.sanitize(LP)), 3000, 1920, 0.4);
+  const s = LE.SkyPic.sanitize({ spread: 'each', fit: 'fill' });
+  const L = LE.SkyPic.layout(s, 1600, 900, 3000, 1920, f.horizonY, f.rects);
+  assert.equal(L.tileW, 0);
+  assert.equal(L.maps.length, 2);
+  const by = f.horizonY * 1920; // the horizon, from the bottom
+  // each map fills its screen's sky: from the horizon to the screen's top, across its width
+  for (const [i, r] of f.rects.entries()) {
+    const [ix, iy, x0, y0] = L.maps[i];
+    const dw = 1 / ix;
+    const dh = 1 / iy;
+    const bx = r[0] * 3000;
+    const bw = (r[2] - r[0]) * 3000;
+    const bh = r[3] * 1920 - by;
+    assert.ok(x0 <= bx + 1e-6 && x0 + dw >= bx + bw - 1e-6 && y0 <= by + 1e-6 && y0 + dh >= by + bh - 1e-6, `screen ${i} is filled`);
+    assert.ok(close(x0 + dw / 2, bx + bw / 2, 1e-6), `and centred on it (${i})`);
+  }
+  const u = LE.SkyPic.uniforms(s, { w: 1600, h: 900 }, 3000, 1920, f.horizonY, f.rects);
+  assert.equal(u.uPicTile[0], 0);
+  assert.equal(u.uPicMaps.length, 16);
+  // across all of them, and alike screens: as before
+  const span = LE.SkyPic.layout(LE.SkyPic.sanitize({ spread: 'span' }), 1600, 900, 3000, 1920, f.horizonY, f.rects);
+  assert.equal(span.tileW, 3000);
+  assert.equal(span.maps, undefined);
+  const each2 = LE.SkyPic.layout(s, 1600, 900, 3840, 1080, 0.4, null);
+  assert.equal(each2.tileW, 1920);
+  const comp = readSrc('engine/shaders/composite.js');
+  assert.ok(comp.includes('if (uPicTile.x > 0.5) p.x = mod(p.x, uPicTile.x);') && comp.includes('map = uPicMaps[i];'));
+});
+
+test('dragging the sky moves the sky picture with the pointer, and the wheel zooms it', () => {
+  const { LE } = load(['engine/skypic.js', 'ui/widgets.js']);
+  const { dragPicture, pictureBox, zoomPicture } = LE.Widgets;
+  const c = { left: 0, top: 0, width: 1920, height: 1080 };
+  // drawn at 1600x900 into a page of 1920x1080
+  for (const sky of [{ fit: 'fill', zoom: 1.6 }, { fit: 'fit', zoom: 0.7, x: 0.3, y: -0.2 }, { spread: 'each', zoom: 1.3 }]) {
+    const s = LE.SkyPic.sanitize(sky);
+    const box = (o) => pictureBox(LE.SkyPic.layout(o, 1200, 800, 1600, 900, 0.4), 1600, 900, c, 0.4);
+    const a = box(s);
+    assert.ok(close(a.skyBottom, 0.6 * 1080, 1e-6));
+    const moved = dragPicture({ x: s.x, y: s.y, zoom: s.zoom }, 40, 25, a.over);
+    const b = box(Object.assign({}, s, moved));
+    assert.ok(close(b.left - a.left, 40, 1e-6) && close(b.top - a.top, 25, 1e-6), `${JSON.stringify(sky)}: moved ${b.left - a.left}, ${b.top - a.top}`);
+  }
+  // not past its ends
+  assert.deepEqual(plain(dragPicture({ x: 0.9, y: 0, zoom: 2 }, -5000, 0, { w: 400, h: 100 })), { x: 1, y: 0, zoom: 2 });
+  // the wheel: a tenth each notch, from half to four times
+  assert.equal(zoomPicture(1, 1), 1.1);
+  assert.equal(zoomPicture(1, -2), 0.826);
+  assert.equal(zoomPicture(3.9, 5), 4);
+  assert.equal(zoomPicture(0.55, -3), 0.5);
+});
+
+test('arranging: the sky picture is dragged where the clock and the panel are not, and the app hears where it is', () => {
+  const { LE, ctx } = load(['ui/widgets.js']);
+  ctx.innerWidth = 1920;
+  ctx.innerHeight = 1080;
+  ctx.document.title = '';
+  const moved = { clock: [], panel: [], picture: [] };
+  let pic = { x: 0, y: 0, zoom: 1 };
+  const w = new LE.Widgets({
+    hosted: true,
+    clockRect: () => ({ left: 200, top: 150, width: 300, height: 120 }),
+    panelRect: () => null,
+    clockPos: () => ({ x: 0.1, y: 0.14 }),
+    panelPos: () => null,
+    moveClock: (p) => moved.clock.push(p),
+    movePanel: (p) => moved.panel.push(p),
+    pictureRect: () => ({ left: -200, top: -100, width: 2320, height: 820, skyBottom: 648, over: { w: 400, h: 172 } }),
+    picturePos: () => pic,
+    movePicture: (p) => {
+      moved.picture.push(p);
+      pic = p;
+    },
+  });
+  w.refresh = () => {};
+  w.hostPointer({ on: true, reset: 0, wheel: 0 });
+  // on the clock: the clock moves
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 250, py: 200, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 300, py: 200, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 300, py: 200, down: false });
+  assert.ok(moved.clock.length >= 1);
+  assert.equal(moved.picture.length, 0);
+  // the open sky: the picture, left 100 px
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 900, py: 300, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 800, py: 300, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 800, py: 300, down: false });
+  assert.deepEqual(plain(moved.picture.at(-1)), { x: 0.5, y: 0, zoom: 1 });
+  // below the horizon: nothing
+  const n = moved.picture.length;
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 900, py: 800, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 950, py: 800, down: true });
+  w.hostPointer({ on: true, reset: 0, wheel: 0, px: 950, py: 800, down: false });
+  assert.equal(moved.picture.length, n);
+  // the wheel, two notches away from you
+  w.hostPointer({ on: true, reset: 0, wheel: 2 });
+  assert.equal(pic.zoom, 1.21);
+  assert.ok(ctx.document.title.endsWith('; picture 0.5000 0.0000 1.2100'), ctx.document.title);
+  // Put them back: the picture too
+  w.hostPointer({ on: true, reset: 1, wheel: 2 });
+  assert.deepEqual(plain(pic), { x: 0, y: 0, zoom: 1 });
+  assert.equal(LE.Widgets.title(100, 50, null, null, null), 'LE layout 100x50; clock -; panel -; picture -');
+});
+
+// ---- the neon billboard (3.0.0) ---------------------------------------------------------------------------------------
+test('the neon billboard: seen in perspective, its nearer end the bigger, its settings checked', () => {
+  const { LE } = load(['ui/skyclock.js']);
+  const C = LE.SkyClock;
+  const height = (B, u) => B.P(u, -B.fh / 2)[1] - B.P(u, B.fh / 2)[1];
+  const B = C.billboardShape(400, 200, 22);
+  assert.equal(B.near, -1, 'turned right: its left end nearer');
+  assert.ok(height(B, -200) > height(B, 200) * 1.1, `the nearer end taller: ${height(B, -200)} ${height(B, 200)}`);
+  const F = C.billboardShape(400, 200, 0);
+  assert.ok(close(height(F, -200), height(F, 200)), 'square on: alike');
+  assert.equal(C.billboardShape(400, 200, -30).near, 1);
+  for (const S of [B, F, C.billboardShape(400, 200, 45)]) {
+    for (const u of [-S.fw / 2 - S.frame, S.fw / 2 + S.frame]) {
+      for (const v of [S.fh / 2 + S.frame, -S.fh / 2 - S.post]) {
+        const [x, y] = S.P(u, v);
+        assert.ok(x >= 0 && x <= S.w && y >= 0 && y <= S.h, 'all of it on its canvas');
+      }
+    }
+    assert.ok(S.foot[1] < S.h && S.h - S.foot[1] > S.fh * 0.25, 'room under its feet for its light on the ground');
+  }
+  const s = C.sanitize({ style: 'billboard', neon: 'cyan', turn: 80 });
+  assert.deepEqual([s.style, s.neon, s.turn], ['billboard', 'cyan', 45]);
+  const d = C.sanitize({ style: 'tower', neon: 'pink', turn: 'x' });
+  assert.deepEqual([d.style, d.neon, d.turn], ['sky', 'magenta', 22]);
+  assert.equal(C.sanitize({ neon: 'custom' }).neon, 'custom');
+  // its light: by day faint, at night full
+  const st = (sunY, night) => ({ sunDir: [0, sunY, 1], night, weather: { overcast: 0 } });
+  const day = C.signLook(C.sanitize({}), st(0.8, 0));
+  const nightL = C.signLook(C.sanitize({}), st(-0.4, 1));
+  assert.ok(day.dark < 0.01 && day.day > 0.9 && nightL.dark === 1 && nightL.day === 0);
+  assert.deepEqual([...C.signLook(C.sanitize({ neon: 'custom', custom: '#102030' }), st(0.8, 0)).neon], [16, 32, 48]);
+  // the air it shines in (3.0.0): clean air catches little of its light; mist, fog and rain spread it into a halo, fog the
+  // most; wet ground gives it back
+  const air = (w) => C.signLook(C.sanitize({}), { sunDir: [0, -0.4, 1], night: 1, weather: { overcast: 0, haze: 1.3, ...w } });
+  const clear = air({});
+  assert.ok(clear.air < 0.05 && clear.wet === 0 && clear.fog === 0, `clean air: ${clear.air}`);
+  assert.ok(air({ mist: 0.3 }).air > clear.air && air({ mist: 0.3 }).air < 0.3, 'a little mist, a little');
+  assert.ok(air({ fog: 0.9 }).air > 0.85 && air({ fog: 0.9 }).fog === 0.9, 'thick fog: the most');
+  assert.ok(air({ rain: 0.8 }).air >= 0.4, 'rain');
+  assert.ok(air({ haze: 6 }).air > air({ haze: 3 }).air, 'thick haze more than a little');
+  assert.equal(air({ fog: 2, rain: 2 }).air, 1, 'never more than all');
+  assert.equal(air({ wet: 0.7 }).wet, 0.7);
+  assert.deepEqual(Object.keys(C.signLook(C.sanitize({}), null)).sort(), ['air', 'dark', 'day', 'fog', 'neon', 'wet'], 'with no scene yet: all of it');
+});
+
+test('the neon billboard stands on the land: on a nearer ridge\'s crest just below it, lit ground about as far off', () => {
+  const { LE } = load(['ui/skyclock.js']);
+  const C = LE.SkyClock;
+  // from its feet down: sky, the far mountain (9 km), then the crest of a forest ridge (2 km) coming nearer below
+  const col = [-1, -1, 9, 9, 8.9, 2.1, 2.0, 1.9, 1.8];
+  assert.deepEqual(plain(C.groundUnder(col, 6, 1)), { drop: 6, far: 2.0 }, 'on the crest, a row down behind it');
+  assert.deepEqual(plain(C.groundUnder(col, 2, 1)), { drop: 2, far: 9 }, 'too far below: on the land under its feet');
+  assert.deepEqual(plain(C.groundUnder([5, 4.9, 4.8, 4.7], 3, 1)), { drop: 0, far: 5 }, 'a slope facing you: where it is');
+  assert.equal(C.groundUnder([-1, -1, -1]), null, 'all sky: nothing to stand on');
+  // what of it shows: open sky and land further off than it; nearer land hides it
+  const a = C.depthAlpha(Float32Array.from([-1, 1, 2, 3]), 4, 1, 2);
+  assert.deepEqual([a[3], a[7], a[11], a[15]], [255, 0, 255, 255]);
+  // its light falls on land about as far off as it is: not on the sky, nor on far mountains
+  const g = C.depthBand(Float32Array.from([-1, 1, 2, 3, 9]), 5, 1, 1.4, 3);
+  assert.deepEqual([g[3], g[7], g[11], g[15], g[19]], [0, 0, 255, 255, 0]);
+});
+
+test('the neon billboard settles onto the crest under it, and nearer land hides its feet', () => {
+  const { LE, ctx } = load(['ui/skyclock.js']);
+  ctx.innerWidth = 1000;
+  ctx.innerHeight = 600;
+  ctx.devicePixelRatio = 1;
+  ctx.setTimeout = () => 1;
+  ctx.clearTimeout = () => {};
+  ctx.ImageData = class {
+    constructor(data, w, h) {
+      Object.assign(this, { data, width: w, height: h });
+    }
+  };
+  const g2d = () => {
+    const calls = [];
+    const target = { calls, measureText: (t) => ({ width: 10 * String(t).length }), createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) };
+    return new Proxy(target, {
+      get: (o, k) => (k in o ? o[k] : (...args) => calls.push([k, ...args])),
+      set: (o, k, v) => ((o[k] = v), true),
+    });
+  };
+  ctx.document.createElement = () => {
+    const c = { style: {}, width: 0, height: 0, setAttribute() {} };
+    const g = g2d();
+    c.getContext = () => g;
+    return c;
+  };
+  // the land: open sky above row 300, a far mountain (9 km) from 300, and a forest ridge 2 km off whose face comes
+  // nearer from its crest at row 420 down, except columns 0-99, where a nearer hill (0.9 km) rises from row 330
+  const depthAt = (x, y) => (x < 100 && y >= 330 ? 0.9 : y >= 420 ? 2 - (y - 420) * 0.01 : y >= 300 ? 9 : -1);
+  const renderer = {
+    status: 'running',
+    w: 1000,
+    h: 600,
+    bakeCount: 1,
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }) },
+    depthMap(x, y, w, h) {
+      const out = new Float32Array(w * h);
+      for (let r = 0; r < h; r++) for (let i = 0; i < w; i++) out[r * w + i] = depthAt(x + i, y + r);
+      return out;
+    },
+  };
+  const clock = new LE.SkyClock({ appendChild() {} }, { clock: {} });
+  clock.attach(renderer);
+  clock.set({ on: true, style: 'billboard', size: 40, x: 0.05, y: 0.42 });
+  const B = clock.box;
+  const footY = B.top + B.foot[1];
+  assert.ok(footY > 420 && footY < 430, `its feet just behind the ridge's crest, at ${footY}`);
+  assert.ok(close(B.far, 2, 0.1), `as far off as the crest: ${B.far}`);
+  assert.ok(B.top > B.top0, 'it came down to it');
+  // the masks: the nearer hill at the left and the ridge's face hide it; the far mountain behind does not
+  const put = (m) => m.getContext().calls.find((c) => c[0] === 'putImageData');
+  const strict = put(clock.strict);
+  const img = strict[1];
+  const at = (px, py) => img.data[((py - B.top - strict[3]) * img.width + (px - B.left - strict[2])) * 4 + 3];
+  assert.equal(at(B.left + 5, 350), 0, 'the nearer hill in front');
+  assert.equal(at(150, 350), 255, 'the far mountain behind');
+  assert.equal(at(150, 440), 0, 'the ridge in front of its feet');
+  const ground = put(clock.ground)[1];
+  const gAt = (px, py) => ground.data[((py - B.top - strict[3]) * ground.width + (px - B.left - strict[2])) * 4 + 3];
+  assert.equal(gAt(150, 440), 255, 'its light on the ridge it stands on');
+  assert.equal(gAt(150, 350), 0, 'not on the far mountain');
+  assert.equal(clock.canvas.style.transform, `translate(${B.left}px, ${B.top}px)`);
+  assert.deepEqual(plain(clock.rect()), { left: B.left, top: B.top, width: B.w, height: B.h });
+  // a foggy, wet night (3.0.0): a halo round it, and its face given back by the wet ground below its feet, smeared,
+  // upside down; drawn once, and again only as the weather changes
+  const calls = (cv) => cv.getContext().calls;
+  const night = (w) => clock.setState({ sunDir: [0, -0.4, 1], night: 1, weather: { overcast: 0, haze: 1.3, ...w } });
+  night({});
+  clock.draw();
+  const plainN = calls(clock.work).length;
+  const flips = () => calls(clock.work).filter((c) => c[0] === 'scale' && c[2] === -1).length;
+  assert.equal(flips(), 0, 'dry: no reflection');
+  night({ fog: 0.8, wet: 0.8, rain: 0.4 });
+  clock.draw();
+  assert.equal(flips(), 1, 'wet: its face shines in the ground');
+  assert.ok(calls(clock.canvas).some((c) => c[0] === 'scale' && c[2] < 1 && c[2] > 0), 'the halo, an ellipse');
+  const n = calls(clock.work).length;
+  clock.draw();
+  assert.equal(calls(clock.work).length, n, 'not drawn again while nothing changes');
+  night({ fog: 0.81, wet: 0.8, rain: 0.4 });
+  clock.draw();
+  assert.equal(calls(clock.work).length, n, 'nor for a change too small to see');
+  assert.ok(plainN > 0);
+  // back to the sky clock: laid out as one again
+  clock.set({ on: true, style: 'sky', size: 40, x: 0.05, y: 0.3 });
+  assert.equal(clock.box.P, undefined);
+});
+
+// ------------------------------------------------------------ paragliders (3.0.0)
+/**
+ * A valley seen from the viewpoint, the same across the view: the land falls away steeply under the eye (2.8 km) to a
+ * floor at 1.4 km, then rises at 29 degrees to a bench at 1.95 km (a field, 3.0 to 3.4 km out) and on up at 24 degrees,
+ * open, with forest more than 2 km to either side. The picture of it (cast ray by ray, as the bake would draw it) is
+ * 960 x 270 of a 140 degree view.
+ */
+function flyingValley() {
+  const g = (z) => (z < 1.125 ? 2.75 - 1.2 * z : z < 2 ? 1.4 : z < 3 ? 1.4 + 0.55 * (z - 2) : z < 3.4 ? 1.95 : 1.95 + 0.45 * (z - 3.4));
+  const slope = (z) => (z < 1.125 ? -1.2 : z < 2 ? 0 : z < 3 ? 0.55 : z < 3.4 ? 0 : 0.45);
+  const hfov = (140 * Math.PI) / 180;
+  const v = { w: 960, h: 270, hfov, pxAng: hfov / 960, horizonY: 0.4, camY: 2.8 };
+  const seen = new Map();
+  const ray = (x, y) => {
+    const a = (x - 0.5 * v.w) * v.pxAng;
+    const ty = (y - v.horizonY * v.h) * v.pxAng;
+    const len = Math.hypot(Math.sin(a), ty, Math.cos(a));
+    return [Math.sin(a) / len, ty / len, Math.cos(a) / len];
+  };
+  const hit = (x, y) => {
+    const k = y * 10000 + x;
+    if (seen.has(k)) return seen.get(k);
+    const d = ray(x, y);
+    let out = null;
+    for (let t = 0.05; t < 12; t += 0.004) {
+      const p = [d[0] * t, v.camY + d[1] * t, d[2] * t];
+      if (p[1] < g(p[2])) {
+        out = { t, p };
+        break;
+      }
+    }
+    seen.set(k, out);
+    return out;
+  };
+  const dist = (x, y) => (hit(x, y) ? hit(x, y).t : -1);
+  const normal = (x, y) => {
+    const h = hit(x, y);
+    const s = h ? slope(h.p[2]) : 0;
+    const l = Math.hypot(1, s);
+    return [0, 1 / l, -s / l];
+  };
+  const open = (x, y) => !!hit(x, y) && Math.abs(hit(x, y).p[0]) < 2;
+  const grass = (x, y) => open(x, y) && ((hit(x, y).p[2] >= 3.02 && hit(x, y).p[2] <= 3.38) || hit(x, y).p[2] < 2);
+  // the land's height on a grid, as Renderer._groundGrid reads it, round the middle of the slope
+  const N = 40;
+  const step = 0.15;
+  const x0 = -((N - 1) * step) / 2;
+  const z0 = 3.4 - ((N - 1) * step) / 2;
+  const h = [];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) h.push(g(z0 + j * step));
+  return { g, v, dist, normal, open, grass, grid: { x0, z0, step, n: N, h } };
+}
+
+/** Life with a flying site on that valley: takeoff on the slope 4.2 km out, the field on the bench. */
+function flyingLife(hour = 12, over = {}, seed = 3) {
+  const t = testLife(hour, over, seed);
+  const V = flyingValley();
+  const T = { x: 0.3, y: V.g(4.2), z: 4.2, n: [0, 0.91, -0.41], dir: [0, -1] };
+  const L = { x: 0.2, y: 1.95, z: 3.2 };
+  t.view.camY = 2.8;
+  t.life._view = t.view;
+  t.life.state = t.state;
+  t.life._trafficSeeded = true;
+  t.life._nextVehicle = t.life._nextConvoy = t.life._nextAmbulance = 1e9;
+  t.life.birds = false;
+  t.life.planes = false;
+  t.state.sunDir = [0.3, 0.8, 0.52];
+  t.state.weather.cloudBase = 5;
+  t.life.setFlyingSite({ takeoff: T, landing: L, ground: V.grid });
+  return { ...t, V, T, L, gliders: () => sprites(t.life).filter((x) => x.type === 13) };
+}
+
+/** Where a paraglider's wing top is (km, from the eye), as life.js draws it. */
+function wingTop(g) {
+  const k = g.tandem ? 1.2 : 1;
+  const sb = Math.sin(g.bank);
+  const cb = Math.cos(g.bank);
+  const R = [Math.cos(g.head), 0, -Math.sin(g.head)];
+  const U = [R[0] * sb, cb, R[2] * sb];
+  return [g.pos[0] + U[0] * 0.0074 * k, g.pos[1] + U[1] * 0.0074 * k - 2.8, g.pos[2] + U[2] * 0.0074 * k];
+}
+
+test('paragliders take off from a slope facing the viewer with air below it, and land on a level field lower down, both in sight and cleared of forest', () => {
+  const { LE } = load(RENDER_FILES);
+  const R = LE.Renderer;
+  const V = flyingValley();
+  const heightAt = (x, z) => V.g(z);
+  const site = R.planFlyingSite(heightAt, V.v, 4.2 - 0.3, null, null);
+  assert.ok(site, 'a site');
+  const T = site.takeoff;
+  assert.ok(T.n[1] >= Math.cos((35 * Math.PI) / 180) && T.n[1] <= Math.cos((12 * Math.PI) / 180), 'on a slope of 12 to 35 degrees: ' + T.n[1]);
+  near(T.dir[0], 0, 1e-6, 'it runs straight down the slope');
+  near(T.dir[1], -1, 1e-6, 'towards the viewer');
+  assert.ok(T.t > 0.7 && T.t < 4.6 && T.z > 3.4, `on the upper slope, ${T.t.toFixed(2)} km off`);
+  near(T.y, V.g(T.z), 1e-9, 'on the land');
+  assert.ok(T.drop >= 0.3, 'with air below it: ' + T.drop.toFixed(2) + ' km');
+  const L = site.landing;
+  assert.ok(L, 'a field in view');
+  near(L.y, 1.95, 1e-9, 'the field on the bench');
+  assert.ok(L.z >= 3.0 && L.z <= 3.4, 'the level field');
+  const d = Math.hypot(L.x - T.x, L.z - T.z);
+  assert.ok(T.y - L.y >= 0.25 && d >= 0.5 && d <= 6 * (T.y - L.y), `${((T.y - L.y) * 1000).toFixed(0)} m lower and ${d.toFixed(2)} km off: in reach without lift`);
+  // the takeoff a tenth of the screen or more above its bottom (clear of the taskbar); the field seen, here
+  const row = (p) => V.v.horizonY * V.v.h + ((p.y - V.v.camY) / Math.hypot(p.x, p.z)) / V.v.pxAng;
+  assert.ok(row(T) >= 0.1 * V.v.h && row(T) < 0.85 * V.v.h, 'the takeoff in the picture: ' + row(T).toFixed(0) + ' px up');
+  assert.ok(row(L) > 0, 'the field too');
+  // a ridge between the eye and the slope hides it: none; level land: none; behind the tree: none; in the snow: none;
+  // off every screen: none
+  const ridge = (x, z) => (z > 1.5 && z < 1.7 ? 2.9 : V.g(z));
+  assert.equal(R.planFlyingSite(ridge, V.v, 3.9, null, null), null, 'not out of sight');
+  assert.equal(R.planFlyingSite(() => 1.5, V.v, 3.9, null, null), null, 'not from level ground');
+  assert.equal(R.planFlyingSite(heightAt, V.v, 3.9, [-2, 2], null), null, 'not where the tree stands in front');
+  assert.equal(R.planFlyingSite(heightAt, V.v, 1.6, null, null), null, 'not in the snow');
+  assert.equal(R.planFlyingSite(heightAt, V.v, 3.9, null, [[0, 0.9, 1, 1]]), null, 'not off the screens, nor at their bottom');
+  const two = R.planFlyingSite(heightAt, V.v, 3.9, null, [[0, 0, 0.5, 1], [0.5, 0.5, 1, 1]]);
+  assert.ok(two && two.takeoff.x < 0, 'on the screen where it shows');
+  // a field the eye does not see still serves (the valley under a near slope lies below the picture, as it would): they
+  // glide down out of sight to land; one in sight is preferred
+  const noField = (x, z) => (z >= 3 && z < 3.4 ? 1.95 + 0.45 * (z - 3) : V.g(z));
+  const s2 = R.planFlyingSite(noField, V.v, 3.9, null, null);
+  assert.ok(s2 && s2.landing, 'a field');
+  near(s2.landing.y, 1.4, 1e-9, 'on the valley floor');
+  assert.ok(row(s2.landing) < 0, 'below the picture');
+  // and with no level ground anywhere, a takeoff without a field: they fly off down the valley
+  const s3 = R.planFlyingSite((x, z) => 1.2 + 0.3 * z, V.v, 3.9, null, null);
+  assert.ok(s3 && s3.landing === null, 'a takeoff without a field');
+  // planned before each bake, which clears a meadow round the takeoff and the field in the forest, as the road is cut
+  const src = readSrc('engine/renderer.js');
+  assert.ok(src.includes('this._layRoad();\n      this._findPeaks();\n      this._planFlyingSite();'));
+  assert.ok(src.includes('this.flyingSite.ground = this._groundGrid(this.flyingSite)') && src.includes('this._flyUniforms(p);'));
+  assert.ok(src.includes('if (this.life) this.life.setFlyingSite(this.flyingSite);') && readSrc('main.js').includes('life.setFlyingSite(renderer.flyingSite);'));
+  assert.ok(src.includes('const g0 = new Float32Array(w * rows * 4);'), 'the waterfall and the meadows are read as before');
+  const chunks = readSrc('engine/shaders/chunks.js');
+  assert.ok(chunks.includes('* (1.0 - flyClearing(q - uSeedOff));') && chunks.includes('if (uFlyOn < 0.5) return 0.0;'));
+  // the uniforms: the takeoff and the field, or off
+  const r = new R({}, load(['config.js']).LE.config);
+  const got = {};
+  const p = { set: (k, val) => (got[k] = val) };
+  r._flyUniforms(p);
+  assert.equal(got.uFlyOn, 0);
+  r.flyingSite = site;
+  r._flyUniforms(p);
+  assert.equal(got.uFlyOn, 1);
+  assert.deepEqual(Array.from(got.uFlySite), [T.x, T.z, L.x, L.z]);
+});
+
+test('a paraglider lays out its wing, pulls it up, runs down the slope and flies; only in flying hours and fair weather', () => {
+  const h = flyingLife(12);
+  const { life, state, T } = h;
+  assert.equal(life.flyingSite.takeoff, T);
+  near(life.constructor.groundAt(h.V.grid, 0, 3.2), 1.95, 1e-9, 'the land under the field');
+  // the launch, step by step
+  const g = life._newGlider();
+  g.wait = 5;
+  life.gliders = [g];
+  life._nextGlider = 1e9;
+  life._glidersSeeded = true;
+  const seen = [];
+  for (let k = 0; k < 300; k++) {
+    life._stepGliders(0.05, state);
+    if (!seen.includes(g.stage)) seen.push(g.stage);
+    if (g.stage === 'ready') assert.equal(g.inflate, 0, 'laid out');
+    if (g.stage === 'run') near(g.pos[1] - life._ground(g.pos[0], g.pos[2]), T.y - life._ground(T.x, T.z), 1e-6, 'on its feet');
+  }
+  assert.deepEqual(seen, ['ready', 'inflate', 'run', 'fly'], 'in order');
+  assert.ok(g.inflate === 1 && g.pos[2] < T.z - 0.012, 'the wing overhead, and it has gone off down the slope: ' + (T.z - g.pos[2]).toFixed(3));
+  assert.ok(g.pos[1] > life._ground(g.pos[0], g.pos[2]) + 0.002, 'and off the ground');
+  // the wing comes up in 3.5 s, and the run takes 4
+  const h2 = flyingLife(12);
+  const g2 = Object.assign(h2.life._newGlider(), { wait: 0.01 });
+  h2.life.gliders = [g2];
+  h2.life._glidersSeeded = true;
+  let up = 0;
+  let ran = 0;
+  for (let k = 0; k < 400 && g2.stage !== 'fly'; k++) {
+    h2.life._stepGliders(0.05, h2.state);
+    if (g2.stage === 'inflate') up += 0.05;
+    if (g2.stage === 'run') ran += 0.05;
+  }
+  near(up, 3.5, 0.11, 'pulling it up');
+  near(ran, 4, 0.11, 'running');
+
+  // launches only in flying hours, on a fair day without too much wind, and not with the wind from behind
+  const launches = (hour, over, wind) => {
+    const m = flyingLife(hour, over, 5);
+    if (wind) m.state.windVel = wind;
+    m.life._glidersSeeded = true;
+    let n = 0;
+    for (let k = 0; k < 3600; k++) {
+      const before = m.life.gliders.length;
+      m.life._stepGliders(1, m.state);
+      if (m.life.gliders.length > before) n++;
+    }
+    return n;
+  };
+  const fair = launches(12, {});
+  assert.ok(fair >= 6 && fair <= 30, fair + ' launches in an hour at midday');
+  assert.equal(launches(8, {}), 0, 'not before 9:30');
+  assert.equal(launches(18, {}), 0, 'nor after 17:00');
+  assert.equal(launches(12, { rain: 0.3 }), 0, 'nor in rain');
+  assert.equal(launches(12, { windSpeed: 30, gusts: 40 }), 0, 'nor in a strong wind');
+  assert.equal(launches(12, { overcast: 0.95 }), 0, 'nor under a low grey deck');
+  assert.equal(launches(12, { fog: 0.8 }), 0, 'nor in fog');
+  // (the slope faces the viewer: a wind towards +z blows from the valley onto it, one towards -z comes over it from behind)
+  assert.equal(launches(12, {}, [0, 0, -0.004]), 0, 'nor with 14 km/h from behind the slope');
+  assert.ok(launches(12, {}, [0, 0, 0.004]) > 0, 'but with it blowing up the slope');
+  const L = flyingLife(12).life.constructor;
+  const st = (hour, w) => ({ now: new Date(2026, 4, 15, hour, 0), astro: { sunAltDeg: 50 }, weather: { rain: 0, snow: 0, fog: 0, storm: 0, overcast: 0, windSpeed: 5, gusts: 8, ...w } });
+  near(L.flyable(st(12, {})), 1, 1e-9, 'a good day at noon');
+  assert.ok(L.flyable(st(10, {})) > 0 && L.flyable(st(10, {})) < 1, 'the first ones about 10:00');
+  assert.equal(L.flyable(st(12, { gusts: 35 })), 0, 'gusty');
+});
+
+test('paragliders circle up in thermals together, glide on, keep clear of the land, and come down to land in the field', () => {
+  const h = flyingLife(12, {}, 7);
+  const { life, state, T, L } = h;
+  life._glidersSeeded = true;
+  life._nextGlider = 1e9;
+  // circling: the turn its bank gives, at a paraglider's speed, and climbing in the thermal
+  life.summon('thermal');
+  assert.equal(life.gliders.length, 3, 'three in it');
+  const th = life.thermals[life.thermals.length - 1];
+  th.climb = 0.0025;
+  th.top = T.y + 1;
+  assert.ok(life.gliders.every((g) => Math.sign(g.bank) === th.turn), 'all turning the same way');
+  const g = life.gliders[0];
+  const y0 = g.pos[1];
+  const head0 = g.head;
+  for (let k = 0; k < 140; k++) life._stepGliders(0.1, state);
+  const rate = (g.head - head0) / 14;
+  near(Math.abs(rate), (9.81 * Math.tan((25 * Math.PI) / 180)) / 10.5, 0.08, 'a full turn in about 14 s');
+  assert.ok(g.pos[1] > y0 + 0.008, 'climbing: ' + ((g.pos[1] - y0) * 1000).toFixed(0) + ' m in 14 s');
+  assert.ok(Math.hypot(g.pos[0] - th.x, g.pos[2] - th.z) < th.r, 'in the core');
+  // with no lift it comes down at the glider's own sink, about 9.5 to 1
+  const glide = flyingLife(12, {}, 7);
+  const q = glide.life._gliderInThermal(glide.life._newThermal(glide.state, true), 0.6);
+  Object.assign(q, { mode: 'search', thermal: null, bank: 0, aim: [q.pos[0], q.pos[2] - 5], head: Math.PI });
+  glide.life.gliders = [q];
+  glide.life.thermals = [];
+  glide.life._nextThermal = 1e9;
+  glide.life._nextGlider = 1e9;
+  glide.life._glidersSeeded = true;
+  const a = [...q.pos];
+  for (let k = 0; k < 100; k++) glide.life._stepGliders(0.1, glide.state);
+  const run = Math.hypot(q.pos[0] - a[0], q.pos[2] - a[2]);
+  near(run / (a[1] - q.pos[1]), 9.5, 0.3, 'its glide');
+
+  // a whole afternoon: launches, flights of 10 to 40 minutes, landings in the field, nobody in the hill
+  const day = flyingLife(11, {}, 11);
+  day.state.astro.sunAltDeg = 60;
+  day.life._glidersSeeded = true;
+  const flights = new Map();
+  let most = 0;
+  let lowest = Infinity;
+  for (let k = 0; k < 4 * 3600; k++) {
+    day.state.now = new Date(2026, 4, 15, 11, 0, k);
+    day.life._stepGliders(1, day.state);
+    most = Math.max(most, day.life.gliders.filter((x) => x.stage === 'fly').length);
+    for (const x of day.life.gliders) {
+      if (!flights.has(x)) flights.set(x, { landed: null, flew: 0 });
+      const f = flights.get(x);
+      if (x.stage === 'fly') {
+        f.flew++;
+        lowest = Math.min(lowest, x.pos[1] - day.life._ground(x.pos[0], x.pos[2]));
+      }
+      if (x.stage === 'landed' && !f.landed) f.landed = [...x.pos];
+    }
+  }
+  assert.ok(most >= 2 && most <= 6, most + ' in the air at once at most');
+  const landed = [...flights.values()].filter((f) => f.landed);
+  assert.ok(landed.length >= 5, landed.length + ' landed of ' + flights.size);
+  const inField = landed.filter((f) => Math.hypot(f.landed[0] - L.x, f.landed[2] - L.z) < 0.15 && Math.abs(f.landed[1] - L.y) < 0.01);
+  assert.ok(inField.length >= landed.length * 0.7, `${inField.length} of ${landed.length} in the field`);
+  const long = landed.map((f) => f.flew / 60);
+  assert.ok(long.every((m) => m > 2 && m < 50) && Math.max(...long) > 10, 'flights of ' + long.map((m) => m.toFixed(0)).join(', ') + ' min');
+  assert.ok(lowest > -0.002, 'never into the land: ' + (lowest * 1000).toFixed(0) + ' m');
+  // when the day ends they are all down, and the last are packed away
+  for (let k = 0; k < 3 * 3600; k++) {
+    day.state.now = new Date(2026, 4, 15, 15, 0, k);
+    day.life._stepGliders(1, day.state);
+  }
+  assert.equal(day.life.gliders.length, 0, 'none left at 18:00');
+
+  // the wind up the slope holds them up on its face, with no thermals
+  const ridge = flyingLife(12, { windSpeed: 15 }, 7);
+  ridge.state.windVel = [0, 0, 0.004];
+  ridge.life.thermals = [];
+  near(ridge.life._lift(T.x, T.y + 0.05, T.z - 0.1, ridge.state), 0.004 * 0.35, 1e-4, 'about 1.4 m/s on the face');
+  assert.equal(ridge.life._lift(T.x, T.y + 0.05, T.z - 1, ridge.state), 0, 'none out over the valley');
+  ridge.state.windVel = [0, 0, -0.004];
+  assert.equal(ridge.life._lift(T.x, T.y + 0.05, T.z - 0.1, ridge.state), 0, 'nor with the wind from behind');
+
+  // no field in view: they fly off down the valley and out of sight
+  const away = flyingLife(12, {}, 4);
+  away.life.flyingSite.landing = null;
+  const z = away.life._gliderInThermal(away.life._newThermal(away.state, true), 0.3);
+  Object.assign(z, { mode: 'home', thermal: null, bank: 0, alpha: 1 });
+  away.life.gliders = [z];
+  away.life._glidersSeeded = true;
+  away.life._nextGlider = 1e9;
+  for (let k = 0; k < 1200 && away.life.gliders.length; k++) away.life._stepGliders(1, away.state);
+  assert.equal(away.life.gliders.length, 0, 'gone');
+});
+
+test('a paraglider is drawn as a lit 3D wing over its pilot, kept up while the picture holds, and can be switched off', () => {
+  const h = flyingLife(12, {}, 9);
+  const { life, state, view, T } = h;
+  assert.equal(life.gliderScale, 2, 'drawn larger than life unless asked for real size');
+  life.gliderScale = 1; // the measures below are a wing of its real size
+  life._glidersSeeded = true;
+  life._nextGlider = 1e9;
+  // laid out on the slope
+  const g = Object.assign(life._newGlider(), { alpha: 1 });
+  life.gliders = [g];
+  life._write(state);
+  let s = h.gliders();
+  assert.equal(s.length, 1);
+  assert.ok(s[0].f[14] >= 16, 'on the ground: drawn over the land it lies on');
+  assert.equal(life.movers, 0, 'lying there it needs no frames');
+  // flying level across the view, 1.2 km off (where a metre is 1.3 px on a 4K screen: the wing some 14 px across)
+  Object.assign(g, { stage: 'fly', inflate: 1, pos: [T.x, 2.6, 1.2], head: Math.PI / 2, bank: 0 });
+  life._write(state);
+  s = h.gliders()[0];
+  const [rx, ry, ux, uy, fx, fy, flags] = s.f.slice(8, 15);
+  assert.ok(flags < 16, 'in the air');
+  const top = wingTop(g);
+  const pxm = 0.001 / (Math.hypot(...top) * view.pxAng);
+  // across the view the span points nearly at the eye, and the chord runs across
+  assert.ok(Math.hypot(rx, ry) < pxm * 0.6, 'the span foreshortened: ' + Math.hypot(rx, ry).toFixed(2));
+  near(Math.hypot(fx, fy), pxm, pxm * 0.15, 'the chord across, full length');
+  assert.ok(uy > pxm * 0.9 && Math.abs(ux) < pxm * 0.2, 'up is up');
+  assert.ok(pxm > 1.2 && pxm < 1.4, pxm + ' px a metre');
+  assert.ok(s.f[2] > 4 && s.f[3] > 12 && s.f[2] < 40 && s.f[3] < 40, `its box ${s.f[2].toFixed(0)} x ${s.f[3].toFixed(0)}`);
+  near(s.f[7], Math.hypot(...top), 1e-5, 'its distance, for the depth test');
+  // banked in a turn the wing tilts on the screen
+  Object.assign(g, { head: 0, bank: (25 * Math.PI) / 180 });
+  life._write(state);
+  const b = h.gliders()[0].f;
+  assert.ok(b[9] < -0.3 * Math.hypot(b[8], b[9]), 'its right tip lower');
+  // the wing coming up and the run ask for frames; the flight itself does not, like aircraft
+  g.stage = 'run';
+  life._write(state);
+  assert.equal(life.movers, 1);
+  g.stage = 'fly';
+  life._write(state);
+  assert.equal(life.movers, 0);
+
+  // held still while you work they fly on in real time
+  const held = flyingLife(12, {}, 9);
+  held.life._glidersSeeded = true;
+  held.life._nextGlider = 1e9;
+  held.life.summon('thermal');
+  const flown = held.life.gliders.map((x) => x.flown);
+  held.life.catchUpAir(60, held.state, held.view);
+  held.life.gliders.forEach((x, i) => near(x.flown, flown[i] + 60, 1e-6, 'a minute on'));
+  assert.ok(held.gliders().length >= 1, 'and drawn in the picture');
+  held.life.catchUpAir(1800, held.state, held.view);
+  assert.ok(held.life.gliders.every((x) => x.stage !== 'fly' || x.flown < x.aloft + 1), 'half an hour in one go');
+
+  // the first look on a flying day finds some in the air already
+  let some = 0;
+  for (const seed of [1, 2, 3, 4]) {
+    const first = flyingLife(12, {}, seed);
+    first.life._stepGliders(0.05, first.state);
+    assert.ok(first.life.gliders.every((x) => x.stage === 'fly'), 'in the air');
+    some += first.life.gliders.length;
+  }
+  assert.ok(some >= 4, some + ' in the air at four first looks');
+
+  // switched off, or no site, or life off: none, not even from the test panel
+  for (const off of [(l) => (l.paragliders = false), (l) => l.setFlyingSite(null), (l) => (l.enabled = false)]) {
+    const m = flyingLife(12, {}, 9);
+    m.life._glidersSeeded = true;
+    m.life.summon('thermal');
+    off(m.life);
+    m.life.summon('thermal');
+    m.life.summon('paraglider');
+    m.life._stepGliders(1, m.state);
+    m.life._write(m.state);
+    assert.equal(m.gliders().length, 0);
+  }
+  assert.equal(load(['config.js']).LE.config.paragliders, true);
+  assert.equal(load(['config.js'], { search: '?paragliders=0' }).LE.config.paragliders, false);
+  assert.ok(readSrc('main.js').includes('life.paragliders = cfg.paragliders !== false;'));
+  const panel = readSrc('ui/debugpanel.js');
+  assert.ok(panel.includes("life.summon('paraglider')") && panel.includes("life.summon('thermal')") && panel.includes("['Paragliders', 'paragliders',"));
+
+  // the shader: the wing in strips seen in 3D, the pilot and lines, lit and hazed as the birds, behind what hides it
+  const src = readSrc('engine/shaders/sprites.js');
+  assert.ok(src.includes('if (type == 13) {') && src.includes('vec3 gliderColour(int scheme, float u)'));
+  assert.ok(src.includes('if (t > 0.0 && t < dist - (onGround ? 0.03 : 0.0)) discard;'), 'hidden by the land in front');
+  assert.ok(src.includes('alb * alb * sunL * max(ns, 0.0)'), 'the sun through the cloth');
+});
+
+test('paragliders are drawn about twice life size unless real size is chosen, grown round the pilot, who stays where he is', () => {
+  const h = flyingLife(12, {}, 9);
+  const { life, state, T } = h;
+  life._glidersSeeded = true;
+  life._nextGlider = 1e9;
+  const g = Object.assign(life._newGlider(), { alpha: 1, stage: 'fly', inflate: 1, pos: [T.x, 2.6, 1.2], head: 0.7, bank: 0.3 });
+  life.gliders = [g];
+  const drawn = (scale) => {
+    life.gliderScale = scale;
+    life._write(state);
+    return h.gliders()[0].f;
+  };
+  const real = drawn(1);
+  const large = drawn(2);
+  // the wing's axes on the screen (px a metre) and its box, twice as large (its top is a little higher, so seen from a
+  // little lower: within a few per cent)
+  for (let i = 8; i < 14; i += 2) {
+    const len = Math.hypot(real[i], real[i + 1]);
+    near(large[i], real[i] * 2, len * 0.1 + 1e-6, 'axis ' + i);
+    near(large[i + 1], real[i + 1] * 2, len * 0.1 + 1e-6, 'axis ' + (i + 1));
+  }
+  assert.ok(large[2] > real[2] * 1.7 && large[3] > real[3] * 1.7, `its box ${real[2].toFixed(1)} x ${real[3].toFixed(1)} → ${large[2].toFixed(1)} x ${large[3].toFixed(1)}`);
+  // the pilot, a line's length under the wing's top (the shader: -7.4 m along up), is where he really is
+  const p = life._project(g.pos[0], g.pos[1], g.pos[2]);
+  // (the axes are measured over 10 m from the top, the projection is by angle: a tenth of the line is room enough; grown
+  // round the top instead, he would be a whole real line's length off)
+  const L = 7.4 * (g.tandem ? 1.2 : 1); // the line, as the shader has it (a tandem's wing is larger)
+  for (const [name, f] of [['real', real], ['larger', large]]) {
+    const line = L * Math.hypot(f[10], f[11]);
+    near(f[0] - L * f[10], p.sx, line * 0.1, `${name}: the pilot across`);
+    near(f[1] - L * f[11], p.sy, line * 0.1, `${name}: the pilot up`);
+  }
+  // only the drawing changes: where they fly does not
+  const Life = life.constructor;
+  assert.deepEqual(Life.gliderFrame(g, 2).R, Life.gliderFrame(g).R);
+  assert.equal(Life.gliderFrame(g).show, 1);
+  // the setting, from the address, Lively, the app and the test panel
+  assert.equal(load(['config.js']).LE.config.gliderSize, 'large');
+  assert.equal(load(['config.js'], { search: '?gliders=real' }).LE.config.gliderSize, 'real');
+  assert.ok(readSrc('main.js').includes("life.gliderScale = cfg.gliderSize === 'real' ? 1 : 2;"));
+  assert.ok(/case 'paragliderSize':[\s\S]{0,120}cfg\.gliderSize = val === 1 \? 'real' : 'large';/.test(readSrc('main.js')));
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', import.meta.url), 'utf8'));
+  assert.deepEqual(lively.paragliderSize.items, ['Larger, easier to see', 'Real size']);
+  assert.equal(lively.paragliderSize.value, 0);
+  assert.ok(readSrc('services/host.js').includes("const GLIDERS = ['large', 'real'];"));
+  assert.ok(readSrc('ui/debugpanel.js').includes("label: 'Paraglider size'"));
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  assert.ok(host.includes('GliderSizes = { "large", "real" }') && host.includes('q.Append("&gliders=real")') && host.includes('js.Append(", gliders: ")'));
+});
+
+test('Lively offers the clock in the sky or as a neon billboard in each of its colours', () => {
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', import.meta.url), 'utf8'));
+  const cs = lively.clockStyle;
+  assert.equal(cs.type, 'dropdown');
+  assert.equal(cs.value, 0, 'in the sky to start with');
+  assert.equal(cs.items.length, 7);
+  const main = readSrc('main.js');
+  assert.ok(main.includes("const CLOCK_STYLE = [{ style: 'sky' }, ...['magenta', 'cyan', 'lime', 'amber', 'red', 'ice'].map((neon) => ({ style: 'billboard', neon }))];"));
+  assert.ok(main.includes("case 'clockStyle':") && main.includes('skyClock.set(Object.assign({}, cfg.clock, CLOCK_STYLE[val] || CLOCK_STYLE[0]))'));
+  const { LE } = load(['ui/skyclock.js']);
+  const names = cs.items.slice(1).map((t) => t.replace('Neon billboard, ', ''));
+  assert.deepEqual(names, Object.keys(LE.SkyClock.NEONS), 'the same colours, in order');
+  assert.equal(lively.paragliders.type, 'checkbox');
+});
+
+test('everything the Windows app can set can be set in the test panel (?debug=1) too, but what only the app can do', () => {
+  // (the user, 2026-12-07: "everything exe have it should ahve in debug=1")
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  const keys = [...new Set([...host.matchAll(/b\.Append\("([a-z0-9.]+)="\)/g)].map((m) => m[1]))];
+  assert.ok(keys.length > 60, `the app's settings: ${keys.length}`);
+  const dp = readSrc('ui/debugpanel.js');
+  const body = (from) => dp.slice(dp.indexOf(from), dp.indexOf('\n    }\n', dp.indexOf(from)));
+  const sky = body('    _skyRows() {');
+  const clock = body('    _clockRows() {');
+  // what a browser page can't do: the app does it outside the page
+  const APP_ONLY = {
+    device: 'which chip draws: Edge is started with it',
+    windowsbackground: 'the Windows background picture',
+    autoupdate: 'the app updates itself',
+    airport: 'the app reads the nearest airport\'s reports',
+    source: 'the app fetches WeatherAPI.com with the key',
+    weatherapikey: 'kept by the app, encrypted, never in the page',
+  };
+  const inPanel = (k) => {
+    const [group, name] = k.includes('.') ? k.split('.') : [null, k];
+    if (group === 'sky') return name === 'id' || name === 'name' ? dp.includes("'Choose a picture…'") : sky.includes(`row('${name}',`);
+    if (group === 'clock') {
+      if (name === 'colour') return clock.includes("row('color',") && clock.includes("['Your colour', 'custom']]");
+      if (name === 'custom') return dp.includes("this._chooseColour(false)") && dp.includes("this._chooseColour(true)");
+      return clock.includes(`row('${name}',`);
+    }
+    if (group === 'dash') {
+      const DASH = { style: 'leSetDash({ style: v })', accent: 'leSetDash({ accent: v })', opacity: 'leSetDash({ opacity: v })', dimnight: 'leSetDash({ dimNight', x: "label: 'Move them'", y: "label: 'Move them'" };
+      return !!DASH[name] && dp.includes(DASH[name]);
+    }
+    const PANEL = {
+      mode: "label: 'Wallpaper state'", // (what each mode does: animate, hold still, or no frames)
+      quality: "label: 'Quality'",
+      location: "label: 'Latitude'",
+      road: "label: 'Road and traffic'",
+      birds: "label: 'Birds',",
+      leaves: "label: 'Flying leaves'",
+      tree: "label: 'Tree on the rock'",
+      rock: "label: 'Rock (left hill)'",
+      mist: "['Forest mist', 'mist'",
+      banners: "['Peak clouds', 'banners'",
+      smoke: "['Village smoke', 'smoke'",
+      fires: "['Burning fields', 'fires'",
+      lights: "['Village lights', 'lights'",
+      stars: "['Shooting stars', 'shootingStars'",
+      planes: "['Aircraft', 'planes'",
+      rainbow: "['Rainbow', 'rainbow'",
+      flags: "['Prayer flags', 'flags'",
+      animals: "['Grazing animals', 'animals'",
+      paragliders: "['Paragliders', 'paragliders'",
+      paraglidersize: "label: 'Paraglider size'",
+      panel: 'get: () => (ui.showPanel ? 1 : 0)',
+      corner: "label: 'Where'",
+      panelsize: 'get: () => ui.panelSize',
+      traffic: "label: 'Traffic'",
+      airtraffic: "label: 'Air traffic'",
+    };
+    return !!PANEL[k] && dp.includes(PANEL[k]);
+  };
+  const missing = keys.filter((k) => !APP_ONLY[k] && !inPanel(k));
+  assert.deepEqual(missing, [], 'each of the app\'s settings has its row in the test panel');
+  for (const k of Object.keys(APP_ONLY)) assert.ok(keys.includes(k), `${k} is still the app's`);
+});
+
+test('the neon billboard\'s colour can be changed: each of its six or any colour, from the app, the test panel and the address, and it is drawn in it at once', () => {
+  const { LE } = load(['ui/skyclock.js']);
+  const C = LE.SkyClock;
+  const st = { sunDir: [0, -0.4, 1], night: 1, weather: {} };
+  const rgb = (o) => [...C.signLook(C.sanitize(o), st).neon];
+  for (const [name, col] of Object.entries(C.NEONS)) assert.deepEqual(rgb({ neon: name }), [...col], name);
+  assert.deepEqual(rgb({ neon: 'custom', custom: '#FF8800' }), [255, 136, 0], 'any colour');
+  assert.deepEqual(rgb({ neon: 'pink' }), [...C.NEONS.magenta], 'a colour it does not know: magenta');
+  // the address: by name, or as six hex digits
+  const at = (search) => C.sanitize(load(['config.js'], { search }).LE.config.clock);
+  const cyan = at('?skyclock=1&neon=cyan');
+  assert.deepEqual([cyan.on, cyan.style, cyan.neon], [true, 'billboard', 'cyan']);
+  const hex = at('?neon=FF8800');
+  assert.deepEqual([hex.style, hex.neon, hex.custom], ['billboard', 'custom', '#ff8800']);
+  assert.equal(at('?neon=nonsense').neon, 'magenta');
+  // drawn anew in the new colour: its colour is in what decides a redraw, and every part of its light takes it
+  const ck = readSrc('ui/skyclock.js');
+  assert.ok(ck.includes('lk.neon.join(), B.top'), 'in the redraw key');
+  for (const f of ['_signFace(s, B, p, lk, dpr) {', '_signGlow(g, B, lk) {', '_signPool(g, B, lk) {', '_signBody(g, B, face, lk, dpr) {']) {
+    const body = ck.slice(ck.indexOf(f), ck.indexOf('\n    }\n', ck.indexOf(f)));
+    assert.ok(/const \[r, gg, b\] = lk\.neon;/.test(body), `${f.split('(')[0]} uses its colour`);
+  }
+  // the app: the list of seven, and a Choose... of its own that makes it the billboard in that colour
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  assert.ok(host.includes('public static readonly string[] Neons = { "magenta", "cyan", "lime", "amber", "red", "ice", "custom" };'));
+  assert.ok(host.includes('Choice(page, "Billboard glow", y, new[] { "Magenta", "Cyan", "Lime", "Amber", "Red", "Ice", "Your colour" }, ClockLook.Neons'));
+  assert.ok(host.includes('pickNeon.Click += delegate { pickColour(true); };') && host.includes('if (neon) { clock.Neon = "custom"; clock.Style = "billboard"; }'));
+  assert.ok(host.includes('b.Append("clock.neon=").Append(Neon)') && host.includes('b.Append("clock.custom=").Append(Custom)'), 'kept');
+  assert.ok(host.includes("\"', neon: '\" + Neon"), 'and handed to the page');
+  // the test panel: the seven, and the browser's colour picker
+  const dp = readSrc('ui/debugpanel.js');
+  assert.ok(dp.includes("['Ice', 'ice'], ['Your colour', 'custom']]") && dp.includes("neon: 'custom', custom: input.value"));
+});
+
+test('the screens\' framing is apart from the renderer\'s frame count: frames drawn leave the horizon and the view as they were', () => {
+  // (3.0.0: the framing was first kept in renderer.frame, which counts frames for the volume's jitter; once a frame had
+  // been drawn the count stood in for a framing, the horizon came out undefined, and the land was baked as all sky)
+  const cfg = load(['config.js']).LE.config;
+  const r = new (load(RENDER_FILES).LE.Renderer)({}, cfg);
+  assert.equal(r.frame, 0, 'the count starts at 0');
+  assert.equal(r.screenFrame, null, 'framed on the whole page');
+  for (const n of [1, 57, 1000]) {
+    r.frame = n;
+    assert.equal(r.horizonY(), cfg.render.horizonY, 'the horizon, after ' + n + ' frames');
+    assert.ok(Number.isFinite(r._hfov(3840, 1080)) && r.headingShift() === 0 && Number.isFinite(r.rangeTurn(3840, 1080)), 'and the view');
+  }
+  const src = readSrc('engine/renderer.js');
+  assert.ok(!/this\.frame(\s*\?|\.|\s*&&|;|\))/.test(src), 'the count is only counted and read as a number');
+});
+
+test('the tree follows the screens\' frame: set after the first resize, it still moves the tree onto the rock and boxes its crown', () => {
+  // (3.0.0: main.js sizes the renderer, then frames the screens; the tree kept the place and box of the unframed view,
+  // so on a landscape screen beside a portrait one it stood off the rock with its crown cut flat)
+  const { LE } = load(['services/screens.js', ...RENDER_FILES]);
+  const r = new LE.Renderer({}, LE.config);
+  const laid = [];
+  r.fg = { resize: (w, h) => laid.push({ w, h, site: r.treeSite().slice(0, 3) }) };
+  r.w = 3000;
+  r.h = 1920;
+  r._layTree(true); // as resize() does
+  const plain = laid[0].site;
+  r._layTree(); // a bake for the same view
+  assert.equal(laid.length, 1, 'the same view: laid out once');
+  r.setFrame(LE.Screens.frame(LE.Screens.list(3000, 1920, LE.Screens.sanitize(LP)), 3000, 1920, 0.4));
+  r._layTree(); // the bake the new frame starts (it is in sceneKey)
+  assert.equal(laid.length, 2, 'a new frame lays the tree out again');
+  assert.deepEqual(laid[1].site, r.treeSite().slice(0, 3), 'where the framed rock is');
+  assert.ok(Math.hypot(laid[1].site[0] - plain[0], laid[1].site[2] - plain[2]) > 0.5, 'which is not where it stood unframed');
+  r._layTree();
+  assert.equal(laid.length, 2, 'and only once');
+  r.setFrame(null);
+  r._layTree();
+  assert.equal(laid.length, 3, 'back to the whole page: again');
+  const src = readSrc('engine/renderer.js');
+  const bake = src.slice(src.indexOf('    _startBake() {'), src.indexOf('    _startBake() {') + 600);
+  assert.ok(bake.includes('this._layTree();'), 'each bake checks the view');
+  assert.ok(src.includes('this._layTree(true);\n      if (this._compiled) this._startBake();'), 'a resize lays it out always');
 });

@@ -125,6 +125,101 @@
     _setting(obj, key, label, opts) {
       return { label, get: () => obj[key], set: (v) => (obj[key] = v), ...opts };
     }
+    /** A picture file from this computer for the sky (src/services/skypicture.js). */
+    _chooseSkyPicture() {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/png,image/jpeg,image/webp,image/bmp,image/gif';
+      input.addEventListener('change', () => {
+        const f = input.files && input.files[0];
+        if (f && LE.skyPicture) LE.skyPicture.fromFile(f).then(() => this._changed(), (e) => console.warn('sky picture:', e.message));
+      });
+      input.click();
+    }
+
+    /**
+     * Your colour, from the browser's colour picker, through what the app's goes through: for the neon billboard's glow
+     * (which then shows the billboard), or for the clock in the sky. One colour, kept for both, as in the app.
+     */
+    _chooseColour(neon) {
+      const C = LE.SkyClock;
+      const now = () => C.sanitize(this.api.cfg.clock);
+      const input = document.createElement('input');
+      input.type = 'color';
+      input.value = now().custom;
+      input.addEventListener('input', () => {
+        const o = neon ? { style: 'billboard', neon: 'custom', custom: input.value } : { color: 'custom', custom: input.value };
+        if (window.leSetClock) window.leSetClock(Object.assign(now(), o));
+        this._changed();
+      });
+      input.click();
+    }
+
+    /** The sky picture's settings as rows: each change goes through what the app's would (leSetSky). */
+    _skyRows() {
+      const P = LE.SkyPic;
+      const cfg = this.api.cfg;
+      const now = () => P.sanitize(cfg.sky);
+      const row = (key, label, opts) => ({
+        label,
+        get: () => now()[key],
+        set: (v) => LE.skyPicture && LE.skyPicture.set(Object.assign(now(), { [key]: v })),
+        ...opts,
+      });
+      const pct = (v) => `${Math.round(v * 100)} %`;
+      const signed = (v) => (v > 0 ? '+' : '') + Math.round(v * 100);
+      return [
+        row('on', 'Show it', { stops: [['Off', false], ['On', true]], tip: 'Show the picture in the sky, or keep it for later' }),
+        row('opacity', 'Opacity', { min: 0, max: 1, step: 0.05, format: pct, tip: 'How much of the picture, and how much of the sky' }),
+        row('light', 'Light', { stops: [["The sky's", 'sky'], ['As it is', 'own']], tip: "In the sky's light (dim at night, golden at sunset), or in its own colours at any hour" }),
+        row('blend', 'Blend', { stops: [['Normal', 'normal'], ['Glow', 'glow'], ['Tint', 'tint']], tip: 'In place of the sky, added to its light (space, aurora), or only its colours' }),
+        row('show', 'Show', { stops: [['Always', 'always'], ['By day', 'day'], ['By night', 'night']] }),
+        row('fit', 'Fit', { stops: [['Fill the sky', 'fill'], ['All of it', 'fit'], ['Stretch', 'stretch']] }),
+        row('spread', 'Across', { stops: [['All screens', 'span'], ['Each screen', 'each']], tip: 'One picture across the screens, or the same on each' }),
+        row('zoom', 'Zoom', { min: 0.5, max: 4, step: 0.05, format: (v) => `${v.toFixed(2)}×` }),
+        row('x', 'Left, right', { min: -1, max: 1, step: 0.02, format: signed }),
+        row('y', 'Down, up', { min: -1, max: 1, step: 0.02, format: signed }),
+        row('flip', 'Mirror', { stops: [['Off', false], ['On', true]] }),
+        row('bright', 'Brightness', { min: -1, max: 1, step: 0.05, format: signed }),
+        row('contrast', 'Contrast', { min: 0.5, max: 2, step: 0.05, format: pct }),
+        row('sat', 'Colour', { min: 0, max: 2, step: 0.05, format: pct, tip: 'Saturation: 0 is black and white' }),
+        row('warm', 'Warmth', { min: -1, max: 1, step: 0.05, format: signed }),
+        row('soft', 'Softness', { min: 0, max: 1, step: 0.05, format: pct, tip: 'Blurs it, as a far sky would be' }),
+        row('fade', 'Fade near the mountains', { min: 0, max: 1, step: 0.05, format: pct, tip: 'How far up from the mountains it fades in, so the haze there stays' }),
+      ];
+    }
+
+    /** The clock in the sky's settings as rows (skyclock.js), through what the app's go through (leSetClock). */
+    _clockRows() {
+      const C = LE.SkyClock;
+      const cfg = this.api.cfg;
+      const now = () => C.sanitize(cfg.clock);
+      const row = (key, label, opts) => ({
+        label,
+        get: () => now()[key],
+        set: (v) => window.leSetClock && window.leSetClock(Object.assign(now(), { [key]: v })),
+        ...opts,
+      });
+      const yes = [['Off', false], ['On', true]];
+      const pct = (v) => `${Math.round(v * 100)} %`;
+      return [
+        row('on', 'Show it', { stops: yes }),
+        row('style', 'Style', { stops: [['In the sky', 'sky'], ['Neon billboard', 'billboard']], tip: 'The neon billboard stands on the land where you put it' }),
+        row('neon', 'Billboard glow', { stops: [['Magenta', 'magenta'], ['Cyan', 'cyan'], ['Lime', 'lime'], ['Amber', 'amber'], ['Red', 'red'], ['Ice', 'ice'], ['Your colour', 'custom']], tip: 'Your colour: choose it with the button below' }),
+        row('turn', 'Billboard turned', { min: -45, max: 45, step: 1, format: (v) => `${v}°` }),
+        row('h24', 'Hours', { stops: [['12 hour', false], ['24 hour', true]] }),
+        row('seconds', 'Seconds', { stops: yes }),
+        row('date', 'Date', { stops: yes }),
+        row('size', 'Size', { min: 40, max: 260, step: 2, format: (v) => `${v} px` }),
+        row('weight', 'Weight', { stops: [['Thin', 'thin'], ['Light', 'light'], ['Regular', 'regular'], ['Bold', 'bold']] }),
+        row('color', 'Colour', { stops: [['Follows the light', 'light'], ['White', 'white'], ['Warm', 'warm'], ['Your colour', 'custom']], tip: 'Follows the light: golden at sunset, a cool glow at night. Your colour: the button below' }),
+        row('opacity', 'Opacity', { min: 0.15, max: 1, step: 0.05, format: pct }),
+        row('behind', 'Behind the mountains', { stops: yes, tip: 'The peaks stand in front of it' }),
+        row('x', 'Left, right', { min: 0, max: 1, step: 0.005, format: pct }),
+        row('y', 'Up, down', { min: 0, max: 1, step: 0.005, format: pct }),
+      ];
+    }
+
     _graphicsReset() {
       const gl = this.api.renderer().gl;
       const ext = gl.getExtension('WEBGL_lose_context');
@@ -323,6 +418,13 @@
               set: (v) => (r.tree = !!v), // the tree reads it every frame
             },
             {
+              label: 'Rock (left hill)',
+              stops: ON_OFF,
+              get: () => (r.rock !== false ? 1 : 0),
+              set: (v) => (r.rock = !!v),
+              tip: 'The rock at the left. Off also takes the tree, the flags and the goats, and draws the land again (a few minutes)',
+            },
+            {
               label: 'Birds, smoke, lights',
               stops: ON_OFF,
               get: () => (cfg.life !== false ? 1 : 0),
@@ -337,6 +439,20 @@
               tip: 'How many vehicles use the road',
             },
             {
+              label: 'Air traffic',
+              stops: [['Light, 30 a day', 'light'], ['Normal, 120 a day', 'normal'], ['Busy, 300 a day', 'busy']],
+              get: () => cfg.air || 'normal',
+              set: (v) => (cfg.air = v),
+              tip: 'How many airliners cross the sky in 24 hours',
+            },
+            {
+              label: 'Paraglider size',
+              stops: [['Larger', 'large'], ['Real size', 'real']],
+              get: () => cfg.gliderSize || 'large',
+              set: (v) => (cfg.gliderSize = v),
+              tip: 'Larger: drawn about twice life size, easier to see. Real size: an 11 m wing, a few pixels at 2 km',
+            },
+            {
               label: 'Birds',
               stops: ON_OFF,
               get: () => (cfg.birds !== false ? 1 : 0),
@@ -348,6 +464,7 @@
               ['Aircraft', 'planes', 'An airliner crossing high above now and then, with its contrail'],
               ['Rainbow', 'rainbow', 'A rainbow when the sun comes out on the rain, opposite the sun'],
               ['Grazing animals', 'animals', 'Goats grazing on the rock by the tree by day; they walk off at dusk'],
+              ['Paragliders', 'paragliders', 'Paragliders flying from a slope in view, 10:00 to 16:30 on a fair day without strong wind'],
               ['Prayer flags', 'flags', 'A line of prayer flags from the tree to a stake on the rock, moved by the real wind. They go with the tree'],
               ['Village lights', 'lights', 'Lights in the houses at night'],
               ['Forest mist', 'mist', 'Mist rising off the forest when the air is humid or after rain'],
@@ -379,6 +496,8 @@
           buttons: [
             ['Raptor', () => life.summon('raptor'), 'Birds leave in rain, snow, fog and at night'],
             ['Goats', () => life.summon('goats'), 'A few goats grazing on the rock by the tree. They walk off at dusk and in heavy rain or snow; Grazing animals off: none'],
+            ['Paraglider launch', () => life.summon('paraglider'), 'A paraglider lays out its wing on the takeoff, pulls it up and runs off the slope. Where no open slope is in view: none'],
+            ['Paragliders in a thermal', () => life.summon('thermal'), 'Three paragliders circling up in a thermal off the takeoff, then gliding on and landing'],
             ['Raptor on tree', () => life.summon('perch'), 'A small falcon comes in to sit on the top of the tree for a while, then flies off. Not in rain or strong wind'],
             ['Flock', () => life.summon('flock'), 'Birds leave in rain, snow, fog and at night'],
             ['Geese', () => life.summon('geese'), 'Birds leave in rain, snow, fog and at night'],
@@ -476,6 +595,43 @@
           rows: [
             { label: 'Show it', stops: ON_OFF, get: () => (ui.showPanel ? 1 : 0), set: refreshPanel((v) => (ui.showPanel = !!v)) },
             {
+              label: 'Style',
+              stops: [['Classic', 'classic'], ['Neon dashboard', 'neon']],
+              get: () => (cfg.dash && cfg.dash.style) || 'classic',
+              set: (v) => window.leSetDash && window.leSetDash({ style: v }),
+              tip: 'The neon dashboard: the weather as a TV news weather screen shows it',
+            },
+            {
+              label: 'Glow',
+              stops: [['By the time of day', 'auto'], ['Cyan', 'cyan'], ['Magenta', 'magenta'], ['Lime', 'lime'], ['Amber', 'amber'], ['Ice', 'ice']],
+              get: () => (cfg.dash && cfg.dash.accent) || 'auto',
+              set: (v) => window.leSetDash && window.leSetDash({ accent: v }),
+              tip: 'The neon dashboard’s colour',
+            },
+            {
+              label: 'Dashboard opacity',
+              min: 0.3,
+              max: 1,
+              step: 0.02,
+              format: (v) => `${Math.round(v * 100)} %`,
+              get: () => LE.Dashboard.sanitize(cfg.dash).opacity,
+              set: (v) => window.leSetDash && window.leSetDash({ opacity: v }),
+            },
+            {
+              label: 'Dimmer at night',
+              stops: ON_OFF,
+              get: () => (LE.Dashboard.sanitize(cfg.dash).dimNight ? 1 : 0),
+              set: (v) => window.leSetDash && window.leSetDash({ dimNight: !!v }),
+              tip: 'The neon dashboard a little dimmer after dusk, so it does not glare in a dark room',
+            },
+            {
+              label: 'Move them',
+              stops: ON_OFF,
+              get: () => (window.__leWidgets && window.__leWidgets.arranging ? 1 : 0),
+              set: (v) => window.livelyPropertyListener('arrange', v),
+              tip: 'Drag the clock in the sky and the weather panel where you want them',
+            },
+            {
               label: 'Where',
               stops: [['Right, bottom', 'right-bottom'], ['Right, top', 'right-top'], ['Left, bottom', 'left-bottom'], ['Left, top', 'left-top']],
               get: () => ui.panelPosition,
@@ -490,6 +646,26 @@
             { label: 'Clock', stops: [['12 hour', 0], ['24 hour', 1]], get: () => (ui.clock24h ? 1 : 0), set: (v) => (ui.clock24h = !!v) },
             { label: 'Temperature in', stops: [['°C', 'C'], ['°F', 'F']], get: () => ui.tempUnit, set: (v) => (ui.tempUnit = v) },
           ],
+        },
+        {
+          title: 'Clock in the sky',
+          rows: this._clockRows(),
+          buttons: [
+            ['Clock: your colour…', () => this._chooseColour(false), 'Any colour for the clock in the sky'],
+            ['Billboard: your colour…', () => this._chooseColour(true), 'Any colour for the glow of the neon billboard'],
+          ],
+        },
+        {
+          title: 'Sky picture',
+          rows: this._skyRows(),
+          buttons: [
+            ['Choose a picture…', () => this._chooseSkyPicture(), 'A picture from this computer, in the sky behind the mountains and the clouds'],
+            ['Remove', () => LE.skyPicture && LE.skyPicture.clear(), 'Only the sky'],
+          ],
+          note: () => {
+            const i = LE.skyPicture && LE.skyPicture.info();
+            return i ? `${i.name || 'From the app'}, ${i.w} × ${i.h}` : 'No picture yet. In the Windows app: Sky, clock and weather.';
+          },
         },
       ];
     }

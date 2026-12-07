@@ -336,8 +336,14 @@
      */
     setMoonView(view, keepOut = null) {
       const v = view ? { w: view.w, h: view.h, hfov: view.hfov, pxAng: view.pxAng, horizonY: view.horizonY } : null;
-      const k = keepOut ? { x0: keepOut.x0, y0: keepOut.y0, x1: keepOut.x1, y1: keepOut.y1 } : null;
-      const same = (a, b) => (!a && !b) || (!!a && !!b && Object.keys(b).every((n) => Math.abs(a[n] - b[n]) < 1e-6));
+      // one place or several (the panel, the clock in the sky)
+      const k = keepOut ? [].concat(keepOut).map((o) => ({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 })) : null;
+      const flat = (a) => (a ? [].concat(a).flatMap((o) => (o.x0 !== undefined ? [o.x0, o.y0, o.x1, o.y1] : Object.values(o))) : null);
+      const same = (a, b) => {
+        const x = flat(a);
+        const y = flat(b);
+        return (!x && !y) || (!!x && !!y && x.length === y.length && x.every((n, i) => Math.abs(n - y[i]) < 1e-6));
+      };
       if (same(this._moonView, v) && same(this._moonKeepOut, k)) return; // looked at every second: mostly unchanged
       this._moonView = v;
       this._moonKeepOut = k;
@@ -364,7 +370,8 @@
     update(now, dtSec, timeSec, weatherDt = dtSec) {
       const s = this.state;
       const cfg = this.cfg;
-      const heading = cfg.render.heading;
+      // the compass at the middle of the picture; on screens not alike the main screen's middle has it (main.js)
+      const heading = cfg.render.heading - (this.headingShift || 0);
       s.time = timeSec;
       s.now = now;
       s.heading = heading;
@@ -841,14 +848,15 @@
      *     so the moon slows down there rather than jumping round the panel.
      * `view` is the renderer's viewInfo().
      */
-    static moonShown(relAz, alt, view, side = 0, keepOut = null) {
+    static moonShown(relAz, alt, view, side = 0, keepOuts = null) {
       const top = Math.atan((1 - view.horizonY) * view.h * view.pxAng);
       const a0 = MOON_TRUE_UP;
       const room = Math.max(top - MOON_UNDER_TOP - a0, 0.01);
       const up = alt > a0 ? a0 + room * (1 - Math.exp(-(alt - a0) / room)) : alt;
       const band = view.hfov / 2 - MOON_EDGE;
       let rel = Math.abs(relAz) > band ? (side || Math.sign(relAz) || 1) * band : relAz;
-      if (keepOut && keepOut.x1 > keepOut.x0 && keepOut.y1 > keepOut.y0) {
+      for (const keepOut of keepOuts ? [].concat(keepOuts) : []) {
+        if (!(keepOut && keepOut.x1 > keepOut.x0 && keepOut.y1 > keepOut.y0)) continue;
         const W = view.w;
         const H = view.h;
         const r = MOON_ROOM / view.pxAng; // the disk and its glow, in pixels

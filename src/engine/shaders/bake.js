@@ -216,6 +216,14 @@ float horizonAO(vec3 p, float t) {
 
 void main() {
   vec2 fc = gl_FragCoord.xy;
+  // on no screen: open sky, so nothing is looked for there (pastures, villages, the goats' ledge)
+  if (unseen(fc, 3.0)) {
+    o0 = vec4(0.0, 0.0, -1.0, 1.0);
+    o1 = vec4(0.0);
+    o2 = vec4(0.0);
+    o3 = vec4(0.0);
+    return;
+  }
   vec3 rd = cameraRay(fc);
   vec3 ro = uCamPos;
   float tl = ledgeMarch(rd);

@@ -167,6 +167,9 @@
       // by a still copy laid over it (main.js, through onStill), taken from a frame drawn whole.
       this._clip = null;
       this._onScreen = false;
+      // Screens not alike (a landscape one beside a portrait one): how the scene is framed on them (screens.js frame()),
+      // or null: framed on the whole page as always (setFrame)
+      this.screenFrame = null;
       this._stillFor = null; // the area the still copy was taken for ('x0,x1'), or null when there is none
       this.onStill = null; // (area or null): take the still copy of what is outside it now, or take it away
       this._grassAt = null; // the wind in the grass: when it last moved on, and uGrassWind
@@ -289,7 +292,167 @@
       this.skyLUT = createTarget(gl, SKY_W, SKY_H, [
         { fmt: 'rgba16f', filter: gl.LINEAR, wrapS: gl.REPEAT, wrapT: gl.CLAMP_TO_EDGE },
       ]);
+      // the sky picture (skypic.js): a clear texel until there is one, so its sampler always has a texture of its kind
+      this._picNone = createTexture2D(gl, 1, 1, 'rgba8');
+      if (this.skyPic) this._uploadSkyPicture(this.skyPic);
       this._setStatus('compiling');
+    }
+
+    /**
+     * A picture of your own in the sky (skypic.js), or null for none. pic: what LE.SkyPic.prepare gives, kept so a new
+     * GL context can have it again. It shows from the next picture of the scene on; the settings are cfg.sky.
+     */
+    setSkyPicture(pic) {
+      const gl = this.gl;
+      if (this._picTex && gl) gl.deleteTexture(this._picTex);
+      this._picTex = null;
+      this.skyPic = pic || null;
+      if (pic && gl) this._uploadSkyPicture(pic);
+      this.forgetPictures();
+    }
+
+    _uploadSkyPicture(pic) {
+      const gl = this.gl;
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      // premultiplied, so a see-through picture's edges stay clean as it is made smaller; bottom row first, as GL counts
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, pic.canvas);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      this._picTex = t;
+    }
+
+    /**
+     * Which pixels of a box of the picture are open sky, for the clock in the sky (skyclock.js), which stands behind the
+     * land. x, y, w, h: the picture's pixels from its top left. A Uint8Array row by row from the top, 1 for sky and 0
+     * for land; null when the bake can't be read. Read back from the bake as _findLedge does: once per bake and per move
+     * of the clock, never per frame.
+     */
+    skyMask(x, y, w, h) {
+      const d = this.depthMap(x, y, w, h);
+      if (!d) return null;
+      const out = new Uint8Array(d.length);
+      for (let i = 0; i < d.length; i++) out[i] = d[i] < 0 ? 1 : 0;
+      return out;
+    }
+
+    /**
+     * How far off the land is in each pixel of a part of the picture (renderer pixels from the top left): km, or -1 for
+     * open sky; rows from the top. From the bake's G-buffer, so only after the land is shaped; null before. The neon
+     * billboard (skyclock.js) stands at a distance: nearer land hides it, farther land does not.
+     */
+    depthMap(x, y, w, h) {
+      const gl = this.gl;
+      if (!gl || !this.gbuf || !this.floatTargets || this.status !== 'running') return null;
+      x = clamp(Math.round(x), 0, this.w - 1);
+      y = clamp(Math.round(y), 0, this.h - 1);
+      w = Math.min(Math.round(w), this.w - x);
+      h = Math.min(Math.round(h), this.h - y);
+      if (w < 1 || h < 1) return null;
+      const g0 = new Float32Array(w * h * 4);
+      try {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.gbuf.fbo);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+        gl.readPixels(x, this.h - y - h, w, h, gl.RGBA, gl.FLOAT, g0);
+      } catch (e) {
+        return null;
+      } finally {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+      const out = new Float32Array(w * h);
+      for (let r = 0; r < h; r++) {
+        const from = (h - 1 - r) * w; // GL's rows go up from the bottom
+        for (let i = 0; i < w; i++) out[r * w + i] = g0[(from + i) * 4 + 2];
+      }
+      return out;
+    }
+
+    /**
+     * How much of the light from beyond gets through the clouds and mist in front of a box of the picture (renderer
+     * pixels from the top left): the volume pass's transmittance, 1 clear to 0 behind thick cloud, at the volume's own
+     * coarse size. For the clock in the sky, which clouds pass in front of (skyclock.js).
+     *
+     * Read back without ever waiting on the GPU: a call starts a read into a pixel-pack buffer, fenced, when none is in
+     * flight and the volume has been drawn again since the last one (or the box moved), and returns the last finished
+     * read for this box: { T (rows from the top), w, h, sx, sy, sw, sh (the box within it, in its pixels), seq }; null
+     * before there is one. While the scene holds still there is no volume pass, so no read at all.
+     */
+    cloudVeil(x, y, w, h) {
+      const gl = this.gl;
+      if (!gl || gl.isContextLost() || !this.volA || !this.floatTargets || this.status !== 'running' || !(this.w > 0)) return null;
+      const s = this.vw / this.w;
+      const vx = clamp(Math.floor(x * s), 0, this.vw - 1);
+      const vy = clamp(Math.floor(y * s), 0, this.vh - 1);
+      const vw = Math.min(Math.ceil((x + w) * s), this.vw) - vx;
+      const vh = Math.min(Math.ceil((y + h) * s), this.vh) - vy;
+      if (vw < 1 || vh < 1) return null;
+      const key = `${vx},${vy},${vw},${vh}`;
+      const R = this._veil || (this._veil = { buf: null, bytes: 0, fence: null, at: -1, key: '', rw: 0, rh: 0, last: null, seq: 0 });
+      // the read in flight: done yet?
+      if (R.fence && gl.getSyncParameter(R.fence, gl.SYNC_STATUS) === gl.SIGNALED) {
+        gl.deleteSync(R.fence);
+        R.fence = null;
+        const px = new Float32Array(R.rw * R.rh * 4);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        const T = new Float32Array(R.rw * R.rh);
+        for (let r = 0; r < R.rh; r++) {
+          const from = (R.rh - 1 - r) * R.rw; // GL's rows go up from the bottom
+          for (let i = 0; i < R.rw; i++) T[r * R.rw + i] = clamp(px[(from + i) * 4 + 3], 0, 1);
+        }
+        R.last = { T, w: R.rw, h: R.rh, key: R.key, seq: ++R.seq };
+      }
+      // a new one: the volume drawn again since the last (it moves only then), or the box moved
+      const passes = this._volPasses || 0;
+      if (!R.fence && (passes !== R.at || key !== R.key)) {
+        const bytes = vw * vh * 16;
+        try {
+          if (!R.buf || R.bytes < bytes) {
+            if (R.buf) gl.deleteBuffer(R.buf);
+            R.buf = gl.createBuffer();
+            R.bytes = bytes;
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+            gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+          } else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, this.volA.fbo);
+          gl.readBuffer(gl.COLOR_ATTACHMENT0);
+          gl.readPixels(vx, this.vh - vy - vh, vw, vh, gl.RGBA, gl.FLOAT, 0);
+          R.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+          R.at = passes;
+          R.key = key;
+          R.rw = vw;
+          R.rh = vh;
+        } catch (e) {
+          return null;
+        } finally {
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+      }
+      const L = R.last;
+      if (!L || L.key !== key) return null;
+      return { T: L.T, w: L.w, h: L.h, sx: x * s - vx, sy: y * s - vy, sw: w * s, sh: h * s, seq: L.seq };
+    }
+
+    /** The largest picture side the sky picture is kept at: the GPU's limit, and no more than 4096. */
+    skyPictureMax() {
+      return this.gl ? Math.min(4096, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE)) : 4096;
+    }
+
+    /** The sky picture's uniforms for this frame (skypic.js), and its texture. */
+    _skyPictureUniforms(p) {
+      const u = LE.SkyPic.uniforms(this.cfg.sky, this._picTex ? this.skyPic : null, this.w, this.h, this.horizonY(), this.screenFrame ? this.screenFrame.rects : null);
+      for (const k in u) p.set(k, u[k]);
+      return this._picTex || this._picNone;
     }
 
     /**
@@ -380,8 +543,21 @@
       this.shadowA = createTarget(gl, w, h, [{ fmt: 'r8', filter: gl.NEAREST }]);
       this.shadowB = createTarget(gl, w, h, [{ fmt: 'r8', filter: gl.NEAREST }]);
       this._allocVolume();
-      this.fg.resize(w, h);
+      this._layTree(true);
       if (this._compiled) this._startBake(); // otherwise the bake starts when compiling finishes
+    }
+
+    /**
+     * The tree's place on the rock and the box it is drawn in follow the view (foreground.js resize). The screens' frame
+     * is set just after the first resize, and a new frame may keep the size, so a bake for a new view lays it out again
+     * (3.0.0: on a landscape screen beside a portrait one the tree stood off the rock, its crown cut by an old box).
+     */
+    _layTree(always) {
+      if (!this.fg) return;
+      const key = [this.w, this.h, this.horizonY(), this._hfov(this.w, this.h), this.screenFrame ? this.screenFrame.key : ''].join('|');
+      if (!always && key === this._treeView) return;
+      this._treeView = key;
+      this.fg.resize(this.w, this.h);
     }
 
     _allocVolume() {
@@ -409,7 +585,51 @@
      *  direction does not: the landscape stays, only the real sky turns around it. */
     sceneKey() {
       const r = this.cfg.render;
-      return [r.seed, r.cameraAltitude, r.horizonY, r.maxHFovDeg, this.cfg.road !== false].join('|');
+      return [r.seed, r.cameraAltitude, r.horizonY, r.maxHFovDeg, this.cfg.road !== false, this.rockOn(), Math.round(r.taskbarPx || 0), this.screenFrame ? this.screenFrame.key : ''].join('|');
+    }
+
+    /**
+     * How the scene is framed on the screens (src/services/screens.js frame()). Alike screens in a row, or none known:
+     * on the whole page, as always. Otherwise the main screen looks as it would on its own and the others go on with
+     * the same view; a change bakes the land again (it is in sceneKey).
+     */
+    setFrame(f) {
+      this.screenFrame = f && !f.alike ? f : null;
+    }
+
+    /** The horizon's height, a share of the picture from its bottom. */
+    horizonY() {
+      return this.screenFrame ? this.screenFrame.horizonY : this.cfg.render.horizonY;
+    }
+
+    /** The view's width in radians for a picture w x h: about 39.5 degrees for each screen-height across (the main
+     *  screen's, when the screens are not alike), from 60 up to maxHFovDeg. */
+    _hfov(w, h) {
+      const r = this.cfg.render;
+      const k = this.screenFrame ? this.screenFrame.mainH : 1;
+      return Math.min(r.maxHFovDeg, Math.max(60, (w / Math.max(1, h) / k) * 39.5)) * D2R;
+    }
+
+    /** How far the compass is turned at the middle of the picture (degrees): on screens not alike, the great range
+     *  is turned to the main screen's middle, and the compass with it, so the sun rises behind it as on one screen. */
+    headingShift() {
+      return this.screenFrame ? this.rangeTurn() / D2R : 0;
+    }
+
+    /**
+     * How many rows at the bottom of the picture the road keeps clear of: Windows' taskbar covers them (the app says how
+     * tall it is, in screen pixels; otherwise 48, Windows 11's at 100 %), and a margin above it.
+     */
+    clearRows() {
+      const f = this.screenFrame;
+      const css = (f && f.clearCss != null ? f.clearCss : (this.cfg.render.taskbarPx || 0) / ((typeof window !== 'undefined' && window.devicePixelRatio) || 1)) + 14;
+      const cssH = (this.canvas && this.canvas.clientHeight) || (typeof window !== 'undefined' && window.innerHeight) || this.h;
+      return (css * this.h) / Math.max(cssH, 1);
+    }
+
+    /** The rock at the left (ledge.js), with the tree, the flags and the goats on it. Turning it off bakes the land again. */
+    rockOn() {
+      return this.cfg.render.rock !== false;
     }
 
     rebake() {
@@ -452,8 +672,10 @@
       this._shadowMix = 0;
       this._fading = false;
       this._sceneKey = this.sceneKey();
+      this._layTree();
       this._layRoad();
       this._findPeaks();
+      this._planFlyingSite();
       this.progress = 0;
       this._setStatus('baking');
     }
@@ -491,7 +713,9 @@
           const R = LE.Road;
           const v = this.viewInfo();
           const heights = this._groundHeights(R.gridPoints(), R.GRID.na, R.GRID.nr);
-          const line = R.plan(heights, v.camY, -v.horizonY * v.h * v.pxAng);
+          // along the bottom of the picture, or of the main screen when the screens are not alike
+          const bottom = (this.screenFrame ? this.screenFrame.roadBottom : 0) * v.h - v.horizonY * v.h;
+          const line = R.plan(heights, v.camY, bottom * v.pxAng, (bottom + this.clearRows()) * v.pxAng);
           const n = line.length / 2;
           const w = 1024;
           const h = Math.ceil(n / w);
@@ -673,6 +897,7 @@
 
     /** What the bake and the shadows need to know of the road. Returns the textures to bind. */
     _roadUniforms(p) {
+      this._flyUniforms(p); // (the paragliders' meadows are cut into the forest as the road is)
       p.set('uRoadOn', this.roadMap ? 1 : 0);
       if (!this.roadMap) return {};
       p.set('uRoadBox', this.roadBox);
@@ -682,11 +907,18 @@
     // ---------------------------------------------------------------- uniforms
     _camera(prog, w, h) {
       const r = this.cfg.render;
-      const aspect = w / h;
-      const hfov = Math.min(r.maxHFovDeg, Math.max(60, aspect * 39.5)) * D2R;
+      const hfov = this._hfov(w, h);
       prog.set('uRes', [w, h]);
       prog.set('uHFov', hfov);
-      prog.set('uHorizonY', r.horizonY);
+      prog.set('uHorizonY', this.horizonY());
+      // where the screens are: nothing is worked out off them (chunks.js unseen)
+      const rects = this.screenFrame ? this.screenFrame.rects : null;
+      prog.set('uScreenN', rects ? Math.min(4, rects.length) : 0);
+      if (rects) {
+        const a = new Float32Array(16);
+        rects.slice(0, 4).forEach((q, i) => a.set(q, i * 4));
+        prog.set('uScreens', a);
+      }
       prog.set('uCamPos', [0, r.cameraAltitude, 0]);
       const seed = r.seed | 0;
       prog.set('uSeedOff', [((seed * 127.1) % 1000) + 13.7, ((seed * 311.7) % 1000) + 41.3]);
@@ -696,8 +928,9 @@
 
     /** How far the great range is turned (radians, positive to the right). A window this wide spans two screens side
      *  by side (as the card in main.js assumes), and the sharpest peak would stand on the bezel between them. A
-     *  resize bakes the land again, so this follows the window. */
+     *  resize bakes the land again, so this follows the window. On screens not alike: to the main screen's middle. */
     rangeTurn(w = this.w, h = this.h) {
+      if (this.screenFrame) return (this.screenFrame.centre - 0.5) * this._hfov(w, h);
       return w / Math.max(1, h) > 2.5 ? (this.cfg.render.spanTurnDeg || 0) * D2R : 0;
     }
 
@@ -811,6 +1044,7 @@
       p.set('uNorth', [0, -1]); // snow lingers a little longer on the faces turned toward the viewer
       p.set('uSeason', state.season);
       p.set('uTreeSite', this.treeSite());
+      p.set('uNoRock', this.rockOn() ? 0 : 1);
       this._bind(p, this._roadUniforms(p));
       this._scissor(r);
       pacer.begin();
@@ -856,6 +1090,7 @@
       this._camera(p, this.w, this.h);
       p.set('uLightDir', job.dir);
       p.set('uTreeSite', this.treeSite());
+      p.set('uNoRock', this.rockOn() ? 0 : 1);
       this._bind(p, { uG0: this.gbuf.tex[0], uG2: this.gbuf.tex[2], ...this._roadUniforms(p) });
       this._scissor(r);
       pacer.begin();
@@ -888,6 +1123,7 @@
         this._findForestSources();
         this._findFall();
         this._findLedge();
+        this.bakeCount = (this.bakeCount || 0) + 1; // the clock in the sky reads its mask again (skyMask)
         this._setStatus('running');
       } else {
         // B now holds the new shadows: cross-fade A → B, then swap
@@ -999,6 +1235,7 @@
       this.volA = dst;
       this.volB = src;
       this._volWarm++;
+      this._volPasses = (this._volPasses || 0) + 1; // (the clock's cloud veil reads anew only after one: cloudVeil)
     }
 
     /**
@@ -1085,6 +1322,7 @@
         uNoise3D: this.noise3D,
         uAdapt: this.adaptA.tex[0],
         ...this._roadUniforms(p), // the wet road shines
+        uPic: this._skyPictureUniforms(p),
       });
       if (meter) this._draw();
       else if (band) {
@@ -1126,15 +1364,15 @@
     /** Projection parameters shared with the life simulation. */
     viewInfo() {
       const r = this.cfg.render;
-      const aspect = this.w / this.h;
-      const hfov = Math.min(r.maxHFovDeg, Math.max(60, aspect * 39.5)) * D2R;
-      return { w: this.w, h: this.h, hfov, pxAng: hfov / this.w, horizonY: r.horizonY, camY: r.cameraAltitude };
+      const hfov = this._hfov(this.w, this.h);
+      return { w: this.w, h: this.h, hfov, pxAng: hfov / this.w, horizonY: this.horizonY(), camY: r.cameraAltitude };
     }
 
     /** Where the tree stands on the rock (ledge.js): x, y, z in metres from the eye, and the radius of its level patch. */
     treeSite() {
       const v = this.viewInfo();
-      const a = (TREE.u * v.hfov) / 2;
+      const u = this.screenFrame && this.screenFrame.treeU != null ? this.screenFrame.treeU : TREE.u;
+      const a = (u * v.hfov) / 2;
       return [Math.sin(a) * TREE.r, TREE.y, Math.cos(a) * TREE.r, TREE.patch];
     }
 
@@ -1316,6 +1554,10 @@
     _findLedge() {
       const gl = this.gl;
       this.ledge = null;
+      if (!this.rockOn()) {
+        if (this.life) this.life.setLedge(null); // no rock, nowhere for the goats
+        return;
+      }
       try {
         const w = Math.ceil(this.w * 0.32);
         const h = Math.ceil(this.h * 0.5);
@@ -1420,9 +1662,192 @@
           this.life.setGompa(this.gompa);
         }
         this.fall = Renderer.pickFall(w, y0, y0 + rows, (x, y) => g0[i(x, y) + 2], normalY, (x, y) => g1[i(x, y) + 3] < 100, this.viewInfo(), Math.min(snow, 4.2) - 0.3);
+        // the paragliders' takeoff and field were planned before the bake (_planFlyingSite), which cleared them
+        if (this.life) this.life.setFlyingSite(this.flyingSite);
       } catch (e) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       }
+    }
+
+    /**
+     * Where paragliders fly from (3.0.0), as pilots choose one, planned on the land's heights before the bake: a takeoff
+     * on a slope of 12 to 35 degrees facing the viewer, 0.7 to 4.5 km off, with 300 m or more of fall below it within
+     * 1.5 km downhill, below the snow, seen from the viewpoint (nothing nearer stands in the way, and it is on a
+     * screen, a tenth of its height or more above its bottom edge, clear of the taskbar, and not behind the tree); and a
+     * landing field: near-level ground (8 degrees or less) at least 250 m lower, 0.5 to 4 km from the takeoff, near
+     * enough to glide to without lift (6 to 1), best out ahead of it and best seen. From a high viewpoint the valley
+     * under the nearer slopes lies below the picture, as it would: then they glide down out of sight to land there. A
+     * takeoff with a field is preferred to one without, and one with a field in view most. The bake clears a meadow in the forest round each (chunks.js
+     * flyClearing), as real ones are: the forest stands on nearly every slope below 3.3 km.
+     *   heightAt(x, z)  the land's height (km; as the bake draws it, the earth's curve included)
+     *   v               viewInfo()
+     *   maxY            where the snow starts
+     *   avoid           [a0, a1] the azimuths (rad) the tree stands in front of, or null
+     *   rects           the screens, [x0, y0, x1, y1] fractions from the bottom left (screens not alike), or null
+     * { takeoff: {x, y, z, t, n, dir: [x, z] downhill, drop}, landing: {x, y, z, t} or null }, or null.
+     */
+    static planFlyingSite(heightAt, v, maxY, avoid = null, rects = null) {
+      const step = 0.075;
+      const e = 0.03;
+      const camY = v.camY;
+      // where it shows, from the bottom left (px)
+      const at = (x, y, z) => [v.w / 2 + Math.atan2(x, z) / v.pxAng, v.horizonY * v.h + ((y - camY) / Math.hypot(x, z)) / v.pxAng];
+      // on a screen, from a tenth to 0.85 of its height up (lo 0.1), or anywhere on it (lo 0)
+      const screens = rects || [[0, 0, 1, 1]];
+      const onScreen = (sx, sy, lo) => screens.some((q) => sx >= q[0] * v.w && sx < q[2] * v.w && sy >= (q[1] + lo * (q[3] - q[1])) * v.h && sy < (q[1] + (lo ? 0.85 : 1) * (q[3] - q[1])) * v.h);
+      const inPicture = (x, y, z) => {
+        const a = Math.atan2(x, z);
+        if (Math.abs(a) > v.hfov / 2 - 0.04 * v.hfov) return false;
+        if (avoid && a > avoid[0] && a < avoid[1]) return false;
+        const [sx, sy] = at(x, y, z);
+        return onScreen(sx, sy, 0.1);
+      };
+      // the eye sees it: no land between, along the line to a point a little above it
+      const inSight = (x, y, z) => {
+        const r = Math.hypot(x, z);
+        const n = Math.ceil(r / 0.025);
+        for (let k = 2; k < n - 1; k++) {
+          const s = k / n;
+          if (camY + (y + 0.004 - camY) * s < heightAt(x * s, z * s)) return false;
+        }
+        return true;
+      };
+      const takeoffs = [];
+      const fields = [];
+      for (let z = 0.5; z <= 4.6; z += step) {
+        for (let x = -4.6; x <= 4.6; x += step) {
+          const r = Math.hypot(x, z);
+          if (r < 0.5 || r > 4.6) continue;
+          const y = heightAt(x, z);
+          if (!(y < maxY) || Math.abs(Math.atan2(x, z)) > v.hfov / 2) continue;
+          const gx = (heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e);
+          const gz = (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
+          const g = Math.hypot(gx, gz);
+          if (g <= 0.14) {
+            fields.push({ x, y, z, t: Math.hypot(x, y - camY, z) });
+            continue;
+          }
+          if (!inPicture(x, y, z)) continue;
+          if (r < 0.7 || r > 4.5 || g < 0.21 || g > 0.7) continue;
+          const dir = [-gx / g, -gz / g];
+          const facing = (dir[0] * -x + dir[1] * -z) / r;
+          if (facing < 0.25) continue;
+          let low = y;
+          for (let k = 1; k <= 15; k++) low = Math.min(low, heightAt(x + dir[0] * 0.1 * k, z + dir[1] * 0.1 * k));
+          const drop = y - low;
+          if (drop < 0.3) continue;
+          const l = Math.hypot(gx, 1, gz);
+          takeoffs.push({ x, y, z, t: Math.hypot(x, y - camY, z), n: [-gx / l, 1 / l, -gz / l], dir, drop, score: (Math.min(drop, 1.2) * (0.5 + facing)) / Math.pow(r, 1.3) });
+        }
+      }
+      const seenFields = new Map();
+      const fieldSeen = (f) => {
+        if (!seenFields.has(f)) seenFields.set(f, onScreen(...at(f.x, f.y, f.z), 0) && inSight(f.x, f.y, f.z));
+        return seenFields.get(f);
+      };
+      // each takeoff's best field in reach; a takeoff with a field counts double, with one in view triple; then the best
+      // the eye sees
+      for (const T of takeoffs) {
+        T.landing = null;
+        for (const f of fields) {
+          const dx = f.x - T.x;
+          const dz = f.z - T.z;
+          const d = Math.hypot(dx, dz);
+          const below = T.y - f.y;
+          if (below < 0.25 || d < 0.5 || d > 4 || d > 6 * below) continue;
+          const reach = (1.2 + (dx * T.dir[0] + dz * T.dir[1]) / d) / (0.6 + d);
+          if (T.landing && reach * 1.5 <= T.landing.score) continue;
+          const seen = fieldSeen(f);
+          const score = reach * (seen ? 1.5 : 1);
+          if (!T.landing || score > T.landing.score) T.landing = { ...f, score, seen };
+        }
+        T.total = T.score * (T.landing ? (T.landing.seen ? 3 : 2) : 1);
+      }
+      takeoffs.sort((p, q) => q.total - p.total);
+      let best = null;
+      for (const T of takeoffs) {
+        if (inSight(T.x, T.y, T.z)) {
+          best = { takeoff: T, landing: T.landing };
+          break;
+        }
+      }
+      if (!best) return null;
+      const { score, total, landing: _, ...T } = best.takeoff;
+      const L = best.landing ? { x: best.landing.x, y: best.landing.y, z: best.landing.z, t: best.landing.t } : null;
+      return { takeoff: T, landing: L };
+    }
+
+    /**
+     * Before the bake: the land's heights round the view (to 4.6 km, every 50 m), the flying site planned on them, and
+     * the land round it for the flight. A failure only costs the paragliders.
+     */
+    _planFlyingSite() {
+      this.flyingSite = null;
+      if (!this.floatTargets) return;
+      try {
+        const step = 0.05;
+        const x0 = -4.8;
+        const z0 = 0;
+        const nx = 193;
+        const nz = 97;
+        const pts = new Float32Array(nx * nz * 2);
+        for (let j = 0; j < nz; j++) {
+          for (let i = 0; i < nx; i++) {
+            pts[(j * nx + i) * 2] = x0 + i * step;
+            pts[(j * nx + i) * 2 + 1] = z0 + j * step;
+          }
+        }
+        const h = this._groundHeights(pts, nx, nz);
+        const heightAt = (x, z) => {
+          const fx = Math.min(Math.max((x - x0) / step, 0), nx - 1.001);
+          const fz = Math.min(Math.max((z - z0) / step, 0), nz - 1.001);
+          const i = Math.floor(fx);
+          const j = Math.floor(fz);
+          const u = fx - i;
+          const w = fz - j;
+          return (h[j * nx + i] * (1 - u) + h[j * nx + i + 1] * u) * (1 - w) + (h[(j + 1) * nx + i] * (1 - u) + h[(j + 1) * nx + i + 1] * u) * w;
+        };
+        const v = this.viewInfo();
+        const snow = this._lastState ? this._lastState.snowLine : 4.2;
+        // not behind the tree: the azimuths it covers on its screen
+        const treeU = this.screenFrame && this.screenFrame.treeU != null ? this.screenFrame.treeU : TREE.u;
+        const ta = treeU * 0.5 * v.hfov;
+        const rects = this.screenFrame ? this.screenFrame.rects : null;
+        this.flyingSite = Renderer.planFlyingSite(heightAt, v, Math.min(snow, 4.2) - 0.3, [ta - 0.16 * v.hfov, ta + 0.16 * v.hfov], rects);
+        if (this.flyingSite) this.flyingSite.ground = this._groundGrid(this.flyingSite);
+      } catch (e) {
+        this.flyingSite = null;
+      }
+    }
+
+    /** The bake's clearings for the takeoff and the field (chunks.js flyClearing). */
+    _flyUniforms(p) {
+      const S = this.flyingSite;
+      p.set('uFlyOn', S ? 1 : 0);
+      if (S) p.set('uFlySite', [S.takeoff.x, S.takeoff.z, S.landing ? S.landing.x : 1e4, S.landing ? S.landing.z : 1e4]);
+    }
+
+    /**
+     * The height of the land round a flying site, on a grid of 150 m squares 6 km across, centred between the takeoff
+     * and the landing (or 1.2 km out from the takeoff): what the gliders keep clear of. { x0, z0, step, n, h }.
+     */
+    _groundGrid(site) {
+      const N = 40;
+      const step = 0.15;
+      const T = site.takeoff;
+      const L = site.landing;
+      const cx = L ? (T.x + L.x) / 2 : T.x + T.dir[0] * 1.2;
+      const cz = L ? (T.z + L.z) / 2 : T.z + T.dir[1] * 1.2;
+      const x0 = cx - ((N - 1) * step) / 2;
+      const z0 = cz - ((N - 1) * step) / 2;
+      const pts = new Float32Array(N * N * 2);
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          pts[(j * N + i) * 2] = x0 + i * step;
+          pts[(j * N + i) * 2 + 1] = z0 + j * step;
+        }
+      }
+      return { x0, z0, step, n: N, h: Array.from(this._groundHeights(pts, N, N)) };
     }
 
     static villageChimneys(houses, hfov) {
@@ -1723,7 +2148,8 @@
       const rowAt = (r) => v.horizonY * v.h + TREE.y / r / v.pxAng;
       const y = Math.max(Math.floor(rowAt(TREE.r * 0.55)), 0);
       const top = Math.min(Math.ceil(rowAt(TREE.r * 2.2)) + 4, v.h);
-      const right = ((TREE.u + 1) / 2) * v.w + (HILL_TIP_M + 2) / TREE.r / v.pxAng;
+      const u = this.screenFrame && this.screenFrame.treeU != null ? this.screenFrame.treeU : TREE.u;
+      const right = ((u + 1) / 2) * v.w + (HILL_TIP_M + 2) / TREE.r / v.pxAng;
       return { x: 0, y, w: Math.min(Math.ceil(right), v.w), h: Math.max(top - y, 0), grass: true };
     }
 
@@ -1735,7 +2161,7 @@
 
     /** True while the grass is being drawn again between scenes. */
     grassMoving() {
-      return !this._rest && this._grassWind[3] >= 0.002;
+      return !this._rest && this._grassWind[3] >= 0.002 && this.rockOn();
     }
 
     /** True while the next kept picture is being drawn or waits for its turn. */
@@ -2047,6 +2473,11 @@
       gl.deleteTexture(this.noise3D);
       gl.deleteBuffer(this.spriteBuf);
       gl.deleteVertexArray(this.spriteVAO);
+      if (this._veil) {
+        if (this._veil.fence) gl.deleteSync(this._veil.fence);
+        if (this._veil.buf) gl.deleteBuffer(this._veil.buf);
+        this._veil = null;
+      }
       if (this.fg) this.fg.dispose();
       if (this.goats) this.goats.dispose();
       [this._bakePacer, this._shadowPacer, this._bgPacer].forEach((pc) => pc && pc.dispose());
