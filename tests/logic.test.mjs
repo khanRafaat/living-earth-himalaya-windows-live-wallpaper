@@ -6289,6 +6289,9 @@ test('the first start of a new version says it takes longer; a start of the same
   assert.ok(host.includes('string firstStart = saveSettings ? PrepareShaderCache(dataDir, AboutForm.VersionText, Log) : null;') && host.includes('if (firstStart != null) url += "&firststart=" + firstStart;'));
   assert.ok(host.includes('internal static readonly string[] ShaderCacheDirs = { @"Default\\GPUCache", "ShaderCache", "GrShaderCache", "GPUPersistentCache" };'));
   assert.ok(host.includes('StopEdge(true, handover ? 2000 : CleanCloseMs);') && host.includes('Native.PostMessage(wallpaper, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);'), 'Edge is asked to close before it is ended');
+  // (3.0.0) and let have the processor while it closes: starved, it was ended and its shader cache lost
+  assert.ok(/if \(!LetEdgeClose\(\)\)[^\n]*\n\s*var sw = Stopwatch\.StartNew\(\);\n\s*Native\.PostMessage\(wallpaper, Native\.WM_CLOSE/.test(host), 'its limits lifted first');
+  assert.ok(host.includes('info.BasicLimitInformation.PriorityClass = Native.NORMAL_PRIORITY_CLASS;') && host.includes('internal const int CleanCloseMs = 10000;'));
   // the cause: Edge's own kiosk (--edge-kiosk-type=fullscreen) is InPrivate and kept nothing; plain --kiosk keeps the
   // profile (start-probe.mjs, 2026-11-26: what the page stored was gone at the next start only with the kiosk type)
   assert.ok(host.includes(`cmd.Append(" --kiosk \\"").Append(url).Append('"');`) && !/cmd\.Append\([^)]*--edge-kiosk-type/.test(host), 'not InPrivate');

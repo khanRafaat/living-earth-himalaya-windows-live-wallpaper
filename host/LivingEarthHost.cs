@@ -3352,7 +3352,8 @@ namespace LivingEarth
 
         // How long Edge gets to close by itself before it is ended. Closed properly it writes what it still holds and
         // marks its profile as closed; ended, it leaves the profile as if it had crashed.
-        internal const int CleanCloseMs = 5000;
+        // (5 s until 3.0.0; with Edge's limits lifted for it, closing takes 2 to 3 s, and a busy PC more)
+        internal const int CleanCloseMs = 10000;
 
         /**
          * clean: first ask Edge to close its window and wait up to waitMs for all of it to go; whatever is still there
@@ -3364,6 +3365,7 @@ namespace LivingEarth
             {
                 if (clean && wallpaper != IntPtr.Zero && Native.IsWindow(wallpaper))
                 {
+                    if (!LetEdgeClose()) Log("Edge's limits could not be lifted for closing: " + Marshal.GetLastWin32Error());
                     var sw = Stopwatch.StartNew();
                     Native.PostMessage(wallpaper, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                     int started, active, overLimit;
@@ -3482,6 +3484,7 @@ namespace LivingEarth
         private void CreateJob(int cpuShare)
         {
             job = Native.CreateJobObject(IntPtr.Zero, null);
+            jobCapped = cpuShare > 0;
             var info = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             info.BasicLimitInformation.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | Native.JOB_OBJECT_LIMIT_PRIORITY_CLASS;
             info.BasicLimitInformation.PriorityClass = Native.BELOW_NORMAL_PRIORITY_CLASS;
@@ -3516,6 +3519,43 @@ namespace LivingEarth
             {
                 Marshal.FreeHGlobal(rmem);
             }
+        }
+
+        /**
+         * Before Edge is asked to close: its whole job at normal priority and without its share of the processor, for the
+         * few seconds that closing takes. At below normal, and held to a quarter of the processor when it draws on it,
+         * Edge could not finish closing in time while the PC was busy with other work (seen 2026-12-07, with the
+         * processor busy with other apps): it was ended, its shader cache was lost, and the next start compiled every
+         * shader again, minutes on a slow chip. Returns whether both were lifted.
+         */
+        private bool jobCapped; // the job holds Edge to a share of the processor (CreateJob)
+
+        private bool LetEdgeClose()
+        {
+            if (job == IntPtr.Zero) return false;
+            bool ok = true;
+            var info = new Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            info.BasicLimitInformation.LimitFlags = Native.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | Native.JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+            info.BasicLimitInformation.PriorityClass = Native.NORMAL_PRIORITY_CLASS;
+            int size = Marshal.SizeOf(info);
+            IntPtr mem = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(info, mem, false);
+                ok &= Native.SetInformationJobObject(job, Native.JobObjectExtendedLimitInformation, mem, (uint)size);
+            }
+            finally { Marshal.FreeHGlobal(mem); }
+            if (!jobCapped) return ok; // (turning off a share that was never set fails: error 87)
+            var rate = new Native.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION { ControlFlags = 0 }; // no rate control
+            int rsize = Marshal.SizeOf(rate);
+            IntPtr rmem = Marshal.AllocHGlobal(rsize);
+            try
+            {
+                Marshal.StructureToPtr(rate, rmem, false);
+                ok &= Native.SetInformationJobObject(job, Native.JobObjectCpuRateControlInformation, rmem, (uint)rsize);
+            }
+            finally { Marshal.FreeHGlobal(rmem); }
+            return ok;
         }
 
         private static string FindEdge()
@@ -5748,7 +5788,7 @@ namespace LivingEarth
         public const uint RDW_INVALIDATE = 1, RDW_ERASE = 4, RDW_ALLCHILDREN = 0x80, RDW_UPDATENOW = 0x100;
         public const int STARTF_USESHOWWINDOW = 1;
         public const short SW_SHOWMINNOACTIVE = 7;
-        public const uint CREATE_SUSPENDED = 4, BELOW_NORMAL_PRIORITY_CLASS = 0x4000;
+        public const uint CREATE_SUSPENDED = 4, BELOW_NORMAL_PRIORITY_CLASS = 0x4000, NORMAL_PRIORITY_CLASS = 0x20;
         public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000, JOB_OBJECT_LIMIT_PRIORITY_CLASS = 0x20;
         public const int JobObjectExtendedLimitInformation = 9, JobObjectCpuRateControlInformation = 15;
         public const uint JOB_OBJECT_CPU_RATE_CONTROL_ENABLE = 0x1, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP = 0x4;
