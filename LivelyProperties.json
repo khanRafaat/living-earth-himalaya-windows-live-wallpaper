@@ -35,7 +35,7 @@
     "type": "dropdown",
     "value": 0,
     "text": "Weather panel style",
-    "items": ["Classic panel", "Neon weather dashboard"]
+    "items": ["Classic panel", "Neon weather dashboard", "Glass card", "Minimal, no box", "Bar along an edge", "Big clock card"]
   },
   "arrange": {
     "type": "checkbox",
@@ -45,7 +45,7 @@
   "dashAccent": {
     "type": "dropdown",
     "value": 0,
-    "text": "Dashboard glow colour",
+    "text": "Panel colour (all but Classic)",
     "items": ["Follows the time of day", "Cyan", "Magenta", "Lime", "Amber", "Ice"]
   },
   "fpsCap": {

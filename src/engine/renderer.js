@@ -1674,17 +1674,18 @@
      * on a slope of 12 to 35 degrees facing the viewer, 0.7 to 4.5 km off, with 300 m or more of fall below it within
      * 1.5 km downhill, below the snow, seen from the viewpoint (nothing nearer stands in the way, and it is on a
      * screen, a tenth of its height or more above its bottom edge, clear of the taskbar, and not behind the tree); and a
-     * landing field: near-level ground (8 degrees or less) at least 250 m lower, 0.5 to 4 km from the takeoff, near
-     * enough to glide to without lift (6 to 1), best out ahead of it and best seen. From a high viewpoint the valley
-     * under the nearer slopes lies below the picture, as it would: then they glide down out of sight to land there. A
-     * takeoff with a field is preferred to one without, and one with a field in view most. The bake clears a meadow in the forest round each (chunks.js
+     * landing field: near-level ground (8 degrees or less, over 75 m round it) at least 250 m lower, 0.5 to 4 km from the
+     * takeoff, near enough to glide to without lift (6 to 1), best out ahead of it, and seen as the takeoff is (3.0.1:
+     * before, a field under the nearer slopes, below the picture, served, and no landing was ever seen). A takeoff with
+     * such a field is preferred; with none in view anywhere, they land back on the takeoff's meadow (landing.top). The
+     * bake clears a meadow in the forest round each (chunks.js
      * flyClearing), as real ones are: the forest stands on nearly every slope below 3.3 km.
      *   heightAt(x, z)  the land's height (km; as the bake draws it, the earth's curve included)
      *   v               viewInfo()
      *   maxY            where the snow starts
      *   avoid           [a0, a1] the azimuths (rad) the tree stands in front of, or null
      *   rects           the screens, [x0, y0, x1, y1] fractions from the bottom left (screens not alike), or null
-     * { takeoff: {x, y, z, t, n, dir: [x, z] downhill, drop}, landing: {x, y, z, t} or null }, or null.
+     * { takeoff: {x, y, z, t, n, dir: [x, z] downhill, drop}, landing: {x, y, z, t, top} }, or null.
      */
     static planFlyingSite(heightAt, v, maxY, avoid = null, rects = null) {
       const step = 0.075;
@@ -1714,6 +1715,7 @@
       };
       const takeoffs = [];
       const fields = [];
+      const slopeAt = (x, z) => Math.hypot(heightAt(x + e, z) - heightAt(x - e, z), heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
       for (let z = 0.5; z <= 4.6; z += step) {
         for (let x = -4.6; x <= 4.6; x += step) {
           const r = Math.hypot(x, z);
@@ -1723,8 +1725,11 @@
           const gx = (heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e);
           const gz = (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
           const g = Math.hypot(gx, gz);
-          if (g <= 0.14) {
-            fields.push({ x, y, z, t: Math.hypot(x, y - camY, z) });
+          if (g <= 0.2) {
+            // a field to land in (3.0.1): level for 75 m round it (8 degrees), so the clearing round it is a real field;
+            // or, failing those, gentle ground, 11 degrees for 50 m round
+            const level = g <= 0.14 && [[step, 0], [-step, 0], [0, step], [0, -step]].every(([dx, dz]) => slopeAt(x + dx, z + dz) <= 0.14);
+            if (level || [[0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]].every(([dx, dz]) => slopeAt(x + dx, z + dz) <= 0.2)) fields.push({ x, y, z, t: Math.hypot(x, y - camY, z), level });
             continue;
           }
           if (!inPicture(x, y, z)) continue;
@@ -1740,40 +1745,57 @@
           takeoffs.push({ x, y, z, t: Math.hypot(x, y - camY, z), n: [-gx / l, 1 / l, -gz / l], dir, drop, score: (Math.min(drop, 1.2) * (0.5 + facing)) / Math.pow(r, 1.3) });
         }
       }
+      // a field counts only where the eye sees it land (3.0.1, the user: "when paraglider takeoff from mountain it should
+      // land on ground"): in the picture as the takeoff is (on a screen a tenth or more up it, not behind the tree), and
+      // nothing in front of it. Before, a field below the picture served, and no landing was ever seen.
       const seenFields = new Map();
       const fieldSeen = (f) => {
-        if (!seenFields.has(f)) seenFields.set(f, onScreen(...at(f.x, f.y, f.z), 0) && inSight(f.x, f.y, f.z));
+        if (!seenFields.has(f)) seenFields.set(f, inPicture(f.x, f.y, f.z) && inSight(f.x, f.y, f.z));
         return seenFields.get(f);
       };
-      // each takeoff's best field in reach; a takeoff with a field counts double, with one in view triple; then the best
-      // the eye sees
-      for (const T of takeoffs) {
-        T.landing = null;
-        for (const f of fields) {
-          const dx = f.x - T.x;
-          const dz = f.z - T.z;
-          const d = Math.hypot(dx, dz);
-          const below = T.y - f.y;
-          if (below < 0.25 || d < 0.5 || d > 4 || d > 6 * below) continue;
-          const reach = (1.2 + (dx * T.dir[0] + dz * T.dir[1]) / d) / (0.6 + d);
-          if (T.landing && reach * 1.5 <= T.landing.score) continue;
-          const seen = fieldSeen(f);
-          const score = reach * (seen ? 1.5 : 1);
-          if (!T.landing || score > T.landing.score) T.landing = { ...f, score, seen };
-        }
-        T.total = T.score * (T.landing ? (T.landing.seen ? 3 : 2) : 1);
-      }
-      takeoffs.sort((p, q) => q.total - p.total);
+      // Each takeoff's best field in reach, seen; the best takeoff with one the eye sees. Asked for in turn, as pilots
+      // would take them: a level field well below, in a glide; gentle ground a little below; and, where from a high
+      // viewpoint every valley floor is hidden under the nearer slopes and the flat ground in view is the plateau round
+      // the takeoff (the user's land, 2026-12-07), a level field up there, near it, which they land in after climbing
+      const tiers = [
+        (f, d, below) => f.level && below >= 0.25 && d >= 0.5 && d <= 4 && d <= 6 * below,
+        (f, d, below) => below >= 0.12 && d >= 0.4 && d <= 4 && d <= 6 * below,
+        (f, d, below) => f.level && below >= -0.05 && d >= 0.25 && d <= 1.5,
+      ];
+      const sighted = takeoffs.filter((T) => inSight(T.x, T.y, T.z));
+      if (!sighted.length) return null;
       let best = null;
-      for (const T of takeoffs) {
-        if (inSight(T.x, T.y, T.z)) {
-          best = { takeoff: T, landing: T.landing };
+      for (const ok of tiers) {
+        for (const T of sighted) {
+          T.landing = null;
+          for (const f of fields) {
+            const dx = f.x - T.x;
+            const dz = f.z - T.z;
+            const d = Math.hypot(dx, dz);
+            if (!ok(f, d, T.y - f.y)) continue;
+            const score = (1.2 + (dx * T.dir[0] + dz * T.dir[1]) / d) / (0.6 + d);
+            if (T.landing && score <= T.landing.score) continue;
+            if (fieldSeen(f)) T.landing = { ...f, score };
+          }
+        }
+        const withField = sighted.filter((T) => T.landing).sort((p, q) => q.score - p.score);
+        if (withField.length) {
+          best = withField[0];
           break;
         }
       }
-      if (!best) return null;
-      const { score, total, landing: _, ...T } = best.takeoff;
-      const L = best.landing ? { x: best.landing.x, y: best.landing.y, z: best.landing.z, t: best.landing.t } : null;
+      if (!best) best = sighted.slice().sort((p, q) => q.score - p.score)[0];
+      const { score, landing: F, ...T } = best;
+      // no field seen from any takeoff: they land back on the takeoff's meadow, 40 m along the slope from where they lay
+      // out, so a landing is always seen
+      const L = F
+        ? { x: F.x, y: F.y, z: F.z, t: F.t, top: false }
+        : (() => {
+            const x = T.x - T.dir[1] * 0.04;
+            const z = T.z + T.dir[0] * 0.04;
+            const y = heightAt(x, z);
+            return { x, y, z, t: Math.hypot(x, y - camY, z), top: true };
+          })();
       return { takeoff: T, landing: L };
     }
 
@@ -1813,8 +1835,15 @@
         const treeU = this.screenFrame && this.screenFrame.treeU != null ? this.screenFrame.treeU : TREE.u;
         const ta = treeU * 0.5 * v.hfov;
         const rects = this.screenFrame ? this.screenFrame.rects : null;
-        this.flyingSite = Renderer.planFlyingSite(heightAt, v, Math.min(snow, 4.2) - 0.3, [ta - 0.16 * v.hfov, ta + 0.16 * v.hfov], rects);
-        if (this.flyingSite) this.flyingSite.ground = this._groundGrid(this.flyingSite);
+        const avoid = [ta - 0.16 * v.hfov, ta + 0.16 * v.hfov];
+        this.flyingSite = Renderer.planFlyingSite(heightAt, v, Math.min(snow, 4.2) - 0.3, avoid, rects);
+        if (this.flyingSite) {
+          // the land the gliders keep clear of, over all they roam (3.0.1): these same heights, the whole view out to 4.8 km
+          this.flyingSite.ground = { x0, z0, step, nx, nz, h };
+          // and where they show: the screens, and where the tree stands in front (their roaming stays where it is seen)
+          this.flyingSite.rects = rects;
+          this.flyingSite.avoid = avoid;
+        }
       } catch (e) {
         this.flyingSite = null;
       }
@@ -1825,29 +1854,6 @@
       const S = this.flyingSite;
       p.set('uFlyOn', S ? 1 : 0);
       if (S) p.set('uFlySite', [S.takeoff.x, S.takeoff.z, S.landing ? S.landing.x : 1e4, S.landing ? S.landing.z : 1e4]);
-    }
-
-    /**
-     * The height of the land round a flying site, on a grid of 150 m squares 6 km across, centred between the takeoff
-     * and the landing (or 1.2 km out from the takeoff): what the gliders keep clear of. { x0, z0, step, n, h }.
-     */
-    _groundGrid(site) {
-      const N = 40;
-      const step = 0.15;
-      const T = site.takeoff;
-      const L = site.landing;
-      const cx = L ? (T.x + L.x) / 2 : T.x + T.dir[0] * 1.2;
-      const cz = L ? (T.z + L.z) / 2 : T.z + T.dir[1] * 1.2;
-      const x0 = cx - ((N - 1) * step) / 2;
-      const z0 = cz - ((N - 1) * step) / 2;
-      const pts = new Float32Array(N * N * 2);
-      for (let j = 0; j < N; j++) {
-        for (let i = 0; i < N; i++) {
-          pts[(j * N + i) * 2] = x0 + i * step;
-          pts[(j * N + i) * 2 + 1] = z0 + j * step;
-        }
-      }
-      return { x0, z0, step, n: N, h: Array.from(this._groundHeights(pts, N, N)) };
     }
 
     static villageChimneys(houses, hfov) {

@@ -856,8 +856,8 @@
       case 'tempUnit':
         cfg.ui.tempUnit = val === 1 ? 'F' : 'C';
         break;
-      case 'panelStyle': // Classic, or the neon weather dashboard
-        window.leSetDash({ style: val === 1 ? 'neon' : 'classic' });
+      case 'panelStyle': // Classic, the neon weather dashboard, or one of the four more (in LE.Dashboard.STYLES' order)
+        window.leSetDash({ style: (LE.Dashboard && LE.Dashboard.STYLES[val]) || 'classic' });
         break;
       case 'dashAccent':
         window.leSetDash({ accent: (LE.Dashboard && LE.Dashboard.ACCENT_NAMES[val]) || 'auto' });

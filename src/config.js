@@ -8,7 +8,7 @@
   const LE = (window.LE = window.LE || {});
 
   LE.config = {
-    version: '3.0.0',
+    version: '3.0.1',
 
     location: {
       name: 'Dhaka',
@@ -60,7 +60,7 @@
     sky: {},
     // the clock in the sky (src/ui/skyclock.js has every setting and its default; off unless turned on)
     clock: {},
-    // the weather panel's style, Classic or the neon dashboard, and the dashboard's look (src/ui/dashboard.js)
+    // the weather panel's style (Classic, the neon dashboard, glass, minimal, bar or clock) and its look (src/ui/dashboard.js)
     dash: {},
 
     ui: {
@@ -102,7 +102,8 @@
     const hex = /^#?[0-9a-f]{6}$/.test(n) ? '#' + n.replace('#', '') : null;
     c.clock = Object.assign({}, c.clock, { style: 'billboard' }, hex ? { neon: 'custom', custom: hex } : { neon: n });
   }
-  if (q.has('panelstyle')) c.dash = Object.assign({}, c.dash, { style: q.get('panelstyle') === 'neon' ? 'neon' : 'classic' });
+  // the panel's style: classic, neon, glass, minimal, bar or clock (dashboard.js keeps it to those)
+  if (q.has('panelstyle')) c.dash = Object.assign({}, c.dash, { style: String(q.get('panelstyle') || '').toLowerCase() });
   if (q.has('accent')) c.dash = Object.assign({}, c.dash, { accent: q.get('accent') });
   c.render.taskbarPx = Math.min(400, Math.max(0, num('taskbar', c.render.taskbarPx)));
   // where the screens are, from the Windows app (services/screens.js reads it): "3000x1920_x.y.w.h.wx.wy.ww.wh.main_…"

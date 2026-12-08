@@ -15,6 +15,58 @@
   const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const compass = (deg) => COMPASS[Math.round(((deg % 360) + 360) / 45) % 8];
   const ON_OFF = [['Off', 0], ['On', 1]];
+
+  /**
+   * Where the clock in the sky or the billboard goes, by screen and spot (3.0.1), as the app's "Where" list
+   * (LivingEarthHost.cs ClockPlaces): each screen's top and middle, left, middle and right; flush with the screen's
+   * edges at the sides. From the page's screens (LE.Screens) and the clock's box as it is drawn.
+   */
+  const Where = {
+    SPOTS: [['Top left', 0.03, 0.06], ['Top middle', 0.5, 0.06], ['Top right', 0.97, 0.06], ['Middle left', 0.03, 0.42], ['Middle', 0.5, 0.42], ['Middle right', 0.97, 0.42]],
+    /** Its place for spot k on screen s ({ left, top, width, height }, CSS px), its box [w, h]: { x, y } of the page W x H. */
+    place(s, box, k, W, H) {
+      const [, fx, fy] = Where.SPOTS[k];
+      return { x: +((s.left + fx * Math.max(0, s.width - box[0])) / W).toFixed(4), y: +((s.top + fy * Math.max(0, s.height - box[1])) / H).toFixed(4) };
+    },
+    /** The names, as the app's: "Left screen, top left", or only the spot with one screen. */
+    names(n) {
+      const name = (i) => (n <= 1 ? '' : n === 2 ? (i ? 'Right screen, ' : 'Left screen, ') : `Screen ${i + 1}, `);
+      const out = [];
+      for (let i = 0; i < n; i++) for (const [spot] of Where.SPOTS) out.push(name(i) + (n > 1 ? spot.toLowerCase() : spot));
+      return out;
+    },
+    /** The clock's row: its stops, each screen's spots after "Where you put it". */
+    rows(now) {
+      const screens = () => (LE.Screens ? LE.Screens.now() : [{ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }]).slice().sort((a, b) => a.left - b.left || a.top - b.top);
+      const box = () => {
+        const w = window.__leWidgets;
+        const r = w && w.p && w.p.clockRect ? w.p.clockRect() : null;
+        return r ? [r.width, r.height] : [now().size * 3.6, now().size * 1.75];
+      };
+      const at = (i) => {
+        const s = screens()[Math.floor(i / 6)];
+        return s ? Where.place(s, box(), i % 6, window.innerWidth, window.innerHeight) : null;
+      };
+      const n = screens().length;
+      return {
+        label: 'Where',
+        stops: [['Where you put it', -1], ...Where.names(n).map((t, i) => [t, i])],
+        get: () => {
+          const c = now();
+          for (let i = 0; i < n * 6; i++) {
+            const p = at(i);
+            if (p && Math.abs(p.x - c.x) < 0.004 && Math.abs(p.y - c.y) < 0.004) return i;
+          }
+          return -1;
+        },
+        set: (i) => {
+          const p = i >= 0 ? at(i) : null;
+          if (p && window.leSetClock) window.leSetClock(Object.assign(now(), p));
+        },
+        tip: 'A screen and a spot on it, as in the app. The neon billboard stands on the land under it',
+      };
+    },
+  };
   const SLOW_FRAME_MS = 2000; // what the Windows app asks for while you work (src/services/host.js)
 
   // [from this many mm/h, weather code]. A code's own minimum is what its amount gives anyway, so the rain never jumps
@@ -202,6 +254,8 @@
       });
       const yes = [['Off', false], ['On', true]];
       const pct = (v) => `${Math.round(v * 100)} %`;
+      // where it goes (3.0.1, as the app's list, ClockPlaces): a screen and a spot on it, from its box as drawn
+      const where = Where.rows(now);
       return [
         row('on', 'Show it', { stops: yes }),
         row('style', 'Style', { stops: [['In the sky', 'sky'], ['Neon billboard', 'billboard']], tip: 'The neon billboard stands on the land where you put it' }),
@@ -215,6 +269,7 @@
         row('color', 'Colour', { stops: [['Follows the light', 'light'], ['White', 'white'], ['Warm', 'warm'], ['Your colour', 'custom']], tip: 'Follows the light: golden at sunset, a cool glow at night. Your colour: the button below' }),
         row('opacity', 'Opacity', { min: 0.15, max: 1, step: 0.05, format: pct }),
         row('behind', 'Behind the mountains', { stops: yes, tip: 'The peaks stand in front of it' }),
+        where,
         row('x', 'Left, right', { min: 0, max: 1, step: 0.005, format: pct }),
         row('y', 'Up, down', { min: 0, max: 1, step: 0.005, format: pct }),
       ];
@@ -497,7 +552,7 @@
             ['Raptor', () => life.summon('raptor'), 'Birds leave in rain, snow, fog and at night'],
             ['Goats', () => life.summon('goats'), 'A few goats grazing on the rock by the tree. They walk off at dusk and in heavy rain or snow; Grazing animals off: none'],
             ['Paraglider launch', () => life.summon('paraglider'), 'A paraglider lays out its wing on the takeoff, pulls it up and runs off the slope. Where no open slope is in view: none'],
-            ['Paragliders in a thermal', () => life.summon('thermal'), 'Three paragliders circling up in a thermal off the takeoff, then gliding on and landing'],
+            ['Paragliders in a thermal', () => life.summon('thermal'), 'Two paragliders circling up in a thermal off the takeoff and a third leaving it; then they roam the picture, near and far, and land in the field'],
             ['Raptor on tree', () => life.summon('perch'), 'A small falcon comes in to sit on the top of the tree for a while, then flies off. Not in rain or strong wind'],
             ['Flock', () => life.summon('flock'), 'Birds leave in rain, snow, fog and at night'],
             ['Geese', () => life.summon('geese'), 'Birds leave in rain, snow, fog and at night'],
@@ -596,20 +651,20 @@
             { label: 'Show it', stops: ON_OFF, get: () => (ui.showPanel ? 1 : 0), set: refreshPanel((v) => (ui.showPanel = !!v)) },
             {
               label: 'Style',
-              stops: [['Classic', 'classic'], ['Neon dashboard', 'neon']],
+              stops: [['Classic', 'classic'], ['Neon dashboard', 'neon'], ['Glass card', 'glass'], ['Minimal', 'minimal'], ['Bar', 'bar'], ['Big clock', 'clock']],
               get: () => (cfg.dash && cfg.dash.style) || 'classic',
               set: (v) => window.leSetDash && window.leSetDash({ style: v }),
-              tip: 'The neon dashboard: the weather as a TV news weather screen shows it',
+              tip: 'Neon: as a TV weather screen. Glass: a frosted card. Minimal: no box. Bar: a strip along the top or bottom of a screen. Big clock: the time first',
             },
             {
-              label: 'Glow',
+              label: 'Colour',
               stops: [['By the time of day', 'auto'], ['Cyan', 'cyan'], ['Magenta', 'magenta'], ['Lime', 'lime'], ['Amber', 'amber'], ['Ice', 'ice']],
               get: () => (cfg.dash && cfg.dash.accent) || 'auto',
               set: (v) => window.leSetDash && window.leSetDash({ accent: v }),
-              tip: 'The neon dashboard’s colour',
+              tip: 'The glow of the neon dashboard, the icons and lines of the other styles (not Classic)',
             },
             {
-              label: 'Dashboard opacity',
+              label: 'Panel opacity',
               min: 0.3,
               max: 1,
               step: 0.02,
@@ -622,7 +677,7 @@
               stops: ON_OFF,
               get: () => (LE.Dashboard.sanitize(cfg.dash).dimNight ? 1 : 0),
               set: (v) => window.leSetDash && window.leSetDash({ dimNight: !!v }),
-              tip: 'The neon dashboard a little dimmer after dusk, so it does not glare in a dark room',
+              tip: 'Every style but Classic a little dimmer after dusk, so it does not glare in a dark room',
             },
             {
               label: 'Move them',
@@ -829,4 +884,5 @@
       }
     }
   };
+  LE.DebugPanel.Where = Where; // (for the tests: the clock's places, as the app's)
 })();

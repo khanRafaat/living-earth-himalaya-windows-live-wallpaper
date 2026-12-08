@@ -51,8 +51,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Khan Rafaat Abtahe")]
 [assembly: AssemblyCopyright("© 2026 Khan Rafaat Abtahe. MIT licence")]
 [assembly: AssemblyDescription("Living Earth Himalaya live wallpaper. Author: Khan Rafaat Abtahe")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.0.1.0")]
+[assembly: AssemblyFileVersion("3.0.1.0")]
 
 namespace LivingEarth
 {
@@ -586,10 +586,11 @@ namespace LivingEarth
         }
     }
 
-    /// <summary>The weather panel's style, Classic or the neon dashboard, and the dashboard's look: as src/ui/dashboard.js.</summary>
+    /// <summary>The weather panel's style (Classic, the neon dashboard, or from 3.0.1 glass, minimal, bar or clock) and their look: as src/ui/dashboard.js.</summary>
     public sealed class DashLook
     {
-        public static readonly string[] Styles = { "classic", "neon" };
+        public static readonly string[] Styles = { "classic", "neon", "glass", "minimal", "bar", "clock" };
+        public static readonly string[] StyleNames = { "Classic panel", "Neon weather dashboard", "Glass card", "Minimal, no box", "Bar along an edge", "Big clock card" };
         public static readonly string[] Accents = { "auto", "cyan", "magenta", "lime", "amber", "ice" };
 
         public string Style = "classic", Accent = "auto";
@@ -2198,6 +2199,8 @@ namespace LivingEarth
             setup.FormClosed += OnSetupClosed;
             setup.CheckUpdatesClicked += delegate { CheckUpdatesFromWindow(); };
             setup.SkyClicked += delegate { ShowSky(); };
+            setup.ArrangeClicked += delegate { Arrange(); };
+            setup.SetArrangeEnabled(attached && wallpaper != IntPtr.Zero);
             setup.Show();
             setup.Activate();
             if (checkingUpdate && updateAskedInWindow) WindowUpdate("Checking...", "Looking on GitHub for a new version.", true, false);
@@ -4180,6 +4183,128 @@ namespace LivingEarth
         }
     }
 
+    /// <summary>
+    /// Where the clock in the sky or the neon billboard goes, by screen and spot (3.0.1, the user: "neon bill board and
+    /// sky clock dont have option to where do i wannt to set"): its place as the page keeps it (x, y: its top left as a
+    /// share of the whole desktop), from the screens and an estimate of its size. The page keeps it inside its screen.
+    /// </summary>
+    public static class ClockPlaces
+    {
+        public static readonly string[] Spots = { "Top left", "Top middle", "Top right", "Middle left", "Middle", "Middle right" };
+        private static readonly double[] SpotX = { 0.03, 0.5, 0.97, 0.03, 0.5, 0.97 };
+        private static readonly double[] SpotY = { 0.06, 0.06, 0.06, 0.42, 0.42, 0.42 };
+
+        /// <summary>The screens left to right as shares of the desktop: { x, y, w, h }, from the top left.</summary>
+        public static double[][] Screens(Rectangle desktop, Rectangle[] screens)
+        {
+            var list = new List<double[]>();
+            foreach (Rectangle s in screens)
+                list.Add(new[] { (s.X - desktop.X) / (double)desktop.Width, (s.Y - desktop.Y) / (double)desktop.Height, s.Width / (double)desktop.Width, s.Height / (double)desktop.Height });
+            list.Sort((a, b) => a[0] != b[0] ? a[0].CompareTo(b[0]) : a[1].CompareTo(b[1]));
+            return list.ToArray();
+        }
+
+        public static double[][] ScreensNow()
+        {
+            Screen[] all = Screen.AllScreens;
+            var r = new Rectangle[all.Length];
+            for (int i = 0; i < all.Length; i++) r[i] = all[i].Bounds;
+            return Screens(SystemInformation.VirtualScreen, r);
+        }
+
+        /// <summary>"Left screen", "Right screen" or "Screen 3", or nothing with one screen.</summary>
+        public static string ScreenName(int i, int n)
+        {
+            if (n <= 1) return "";
+            if (n == 2) return i == 0 ? "Left screen" : "Right screen";
+            return "Screen " + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The list: each screen's spots ("Right screen, top left"), in order.</summary>
+        public static string[] Names(int screens)
+        {
+            var names = new List<string>();
+            for (int i = 0; i < screens; i++)
+                foreach (string spot in Spots)
+                {
+                    string n = ScreenName(i, screens);
+                    names.Add(n.Length > 0 ? n + ", " + spot.ToLowerInvariant() : spot);
+                }
+            return names.ToArray();
+        }
+
+        /// <summary>
+        /// Its box as a share of the desktop { w, h }: the clock's digits as skyclock.js lays them out, about; the
+        /// billboard with its posts and its glow round it. dpr: the screen's scale (CSS px to pixels).
+        /// </summary>
+        public static double[] Box(ClockLook c, Rectangle desktop, double dpr)
+        {
+            double size = c.Size * dpr;
+            double w = size * (c.Seconds ? 3.6 : 2.9) + (c.H24 ? 0 : size * 0.6);
+            double h = size * (c.Date ? 1.75 : 1.45);
+            if (c.Style == "billboard")
+            {
+                double fh = h * 1.04;
+                w = w * 1.1 + 0.84 * fh;
+                h = fh * 2.4;
+            }
+            return new[] { Math.Min(1, w / desktop.Width), Math.Min(1, h / desktop.Height) };
+        }
+
+        /// <summary>Where it goes for spot `spot` on screen s: { x, y }.</summary>
+        public static double[] At(double[] s, double[] box, int spot)
+        {
+            return new[] { s[0] + SpotX[spot] * Math.Max(0, s[2] - box[0]), s[1] + SpotY[spot] * Math.Max(0, s[3] - box[1]) };
+        }
+
+        /// <summary>The screen its middle is on, or the nearest.</summary>
+        public static int ScreenOf(double[][] screens, double x, double y, double[] box)
+        {
+            double cx = x + box[0] / 2, cy = y + box[1] / 2;
+            int best = 0;
+            double bestD = double.MaxValue;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                double[] s = screens[i];
+                double dx = Math.Max(0, Math.Max(s[0] - cx, cx - (s[0] + s[2])));
+                double dy = Math.Max(0, Math.Max(s[1] - cy, cy - (s[1] + s[3])));
+                double d = dx * dx + dy * dy;
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>The list's entry it is at (screen × 6 + spot), or -1: where you put it.</summary>
+        public static int Index(double[][] screens, double x, double y, double[] box)
+        {
+            for (int i = 0; i < screens.Length; i++)
+                for (int k = 0; k < Spots.Length; k++)
+                {
+                    double[] p = At(screens[i], box, k);
+                    if (Math.Abs(p[0] - x) < 0.004 && Math.Abs(p[1] - y) < 0.004) return i * Spots.Length + k;
+                }
+            return -1;
+        }
+
+        /// <summary>Across its screen, 0 (flush left) to 1 (flush right); and back.</summary>
+        public static double Across(double[] s, double[] box, double x)
+        {
+            double room = s[2] - box[0];
+            return room > 1e-6 ? Math.Max(0, Math.Min(1, (x - s[0]) / room)) : 0;
+        }
+
+        public static double FromAcross(double[] s, double[] box, double v) { return s[0] + v * Math.Max(0, s[2] - box[0]); }
+
+        /// <summary>Down its screen, 0 (at its top) to 1 (at its bottom); and back.</summary>
+        public static double Down(double[] s, double[] box, double y)
+        {
+            double room = s[3] - box[1];
+            return room > 1e-6 ? Math.Max(0, Math.Min(1, (y - s[1]) / room)) : 0;
+        }
+
+        public static double FromDown(double[] s, double[] box, double v) { return s[1] + v * Math.Max(0, s[3] - box[1]); }
+    }
+
     // ====================================================================== the Sky, clock and weather window
     /// <summary>
     /// Your own picture in the sky and how it shows, and the clock in the sky. Every change shows on the wallpaper at once: Changed tells the app,
@@ -4210,6 +4335,15 @@ namespace LivingEarth
         private readonly List<Action> fills = new List<Action>(); // each control, set from look
         private readonly List<Control> needPicture = new List<Control>();
         private readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000 };
+        private ComboBox whereBox; // where the clock goes: a screen and a spot (ClockPlaces)
+        private double clockDpr; // the screen's scale, CSS px to pixels, for the clock's size
+
+        private double ClockDpr()
+        {
+            if (clockDpr <= 0)
+                using (Graphics gr = CreateGraphics()) clockDpr = Math.Max(1, gr.DpiX / 96.0);
+            return clockDpr;
+        }
         private TrackBar opacityBar; // the tests find it
 
         /// <summary>A change was made: Look is what to show now.</summary>
@@ -4452,9 +4586,54 @@ namespace LivingEarth
             y += 36;
             Slider(page, "Opacity", y, 15, 100, 100, () => clock.Opacity, v => clock.Opacity = v, Pct, null);
             y += 34;
-            Slider(page, "Left or right", y, 0, 100, 100, () => clock.X, v => clock.X = v, Pct, "With two screens side by side, 0 to 50 % is the left screen");
+            // where it goes (3.0.1): a screen and a spot on it, or where you put it; then across and down that screen
+            Func<double[]> box = () => ClockPlaces.Box(clock, SystemInformation.VirtualScreen, ClockDpr());
+            Func<double[]> screenOf = () =>
+            {
+                double[][] ss = ClockPlaces.ScreensNow();
+                return ss[ClockPlaces.ScreenOf(ss, clock.X, clock.Y, box())];
+            };
+            var whereLabel = RowLabel(page, "Where", y, "A screen and a spot on it; the sliders below move it from there. Or drag it on the desktop: Arrange on the desktop");
+            whereBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Pad + LabelW, y + 1), Width = 250, MaxDropDownItems = 18 };
+            page.Controls.Add(whereBox);
+            tips.SetToolTip(whereBox, "A screen and a spot on it. The neon billboard stands on the land under that spot, near or far");
+            Action whereFill = delegate
+            {
+                double[][] ss = ClockPlaces.ScreensNow();
+                string[] names = ClockPlaces.Names(ss.Length);
+                if (whereBox.Items.Count != names.Length + 1)
+                {
+                    whereBox.Items.Clear();
+                    whereBox.Items.Add("Where you put it");
+                    whereBox.Items.AddRange(names);
+                }
+                bool was = quiet;
+                quiet = true;
+                whereBox.SelectedIndex = ClockPlaces.Index(ss, clock.X, clock.Y, box()) + 1;
+                quiet = was;
+            };
+            fills.Add(whereFill);
+            whereBox.SelectedIndexChanged += delegate
+            {
+                if (quiet || whereBox.SelectedIndex < 1) return;
+                double[][] ss = ClockPlaces.ScreensNow();
+                int i = whereBox.SelectedIndex - 1;
+                double[] at = ClockPlaces.At(ss[Math.Min(ss.Length - 1, i / ClockPlaces.Spots.Length)], box(), i % ClockPlaces.Spots.Length);
+                clock.X = Math.Round(at[0], 4);
+                clock.Y = Math.Round(at[1], 4);
+                Fill();
+                OnChanged();
+            };
+            group.Add(whereLabel);
+            group.Add(whereBox);
             y += 34;
-            Slider(page, "Up or down", y, 0, 100, 100, () => clock.Y, v => clock.Y = v, Pct, null);
+            var across = Slider(page, "Left or right", y, 0, 100, 100, () => ClockPlaces.Across(screenOf(), box(), clock.X),
+                v => clock.X = Math.Round(ClockPlaces.FromAcross(screenOf(), box(), v), 4), Pct, "Across the screen it is on: 0 % at its left edge, 100 % at its right");
+            y += 34;
+            var down = Slider(page, "Up or down", y, 0, 100, 100, () => ClockPlaces.Down(screenOf(), box(), clock.Y),
+                v => clock.Y = Math.Round(ClockPlaces.FromDown(screenOf(), box(), v), 4), Pct, "Down the screen it is on: 0 % at its top. The neon billboard stands on the land under it, nearer as it goes down");
+            across.ValueChanged += delegate { if (!quiet) whereFill(); };
+            down.ValueChanged += delegate { if (!quiet) whereFill(); };
             y += 40;
             page.Controls.Add(new Label
             {
@@ -4465,19 +4644,20 @@ namespace LivingEarth
             group = needPicture;
         }
 
-        // ---- the weather panel: Classic or the neon dashboard
+        // ---- the weather panel: Classic, the neon dashboard, or glass, minimal, bar or clock
         private void DashPage()
         {
             var page = new TabPage("Weather panel") { BackColor = Color.White };
             tabs.TabPages.Add(page);
             group = new List<Control>(); // shown whatever is set
             int y = 18;
-            Choice(page, "Style", y, new[] { "Classic panel", "Neon weather dashboard" }, DashLook.Styles, () => dash.Style, v => { dash.Style = v; Fill(); },
-                "The neon dashboard: the weather as a TV news weather screen shows it, with the next hours and three days ahead");
+            Choice(page, "Style", y, DashLook.StyleNames, DashLook.Styles, () => dash.Style, v => { dash.Style = v; Fill(); },
+                "Neon: the weather as a TV news weather screen shows it. Glass: a soft frosted card. Minimal: no box, the words over the scene. " +
+                "Bar: a slim strip along the top or bottom of a screen. Big clock card: a large time and date, the weather under it");
             y += 40;
             group = needNeon;
-            Choice(page, "Glow colour", y, new[] { "Follows the time of day", "Cyan", "Magenta", "Lime", "Amber", "Ice" }, DashLook.Accents, () => dash.Accent, v => dash.Accent = v,
-                "Follows the time of day: cyan by day, amber when the sun is low, magenta at dusk, ice at night");
+            Choice(page, "Colour", y, new[] { "Follows the time of day", "Cyan", "Magenta", "Lime", "Amber", "Ice" }, DashLook.Accents, () => dash.Accent, v => dash.Accent = v,
+                "The neon dashboard's glow, the other styles' icons and lines. Follows the time of day: cyan by day, amber when the sun is low, magenta at dusk, ice at night");
             y += 34;
             Slider(page, "Opacity", y, 30, 100, 100, () => dash.Opacity, v => dash.Opacity = v, Pct, null);
             y += 34;
@@ -4486,8 +4666,8 @@ namespace LivingEarth
             group = new List<Control>();
             page.Controls.Add(new Label
             {
-                Text = "Where it sits, how big it is and whether it shows: Settings, Clock and weather panel. It shows the place's " +
-                       "weather now, the next eight hours and three days ahead, and is drawn again only when they change.",
+                Text = "Where it sits, how big it is and whether it shows: Settings, the Clock and weather tab (the bar runs along the " +
+                       "top or bottom of the screen of that corner). Each is drawn again only when the time or the weather changes.",
                 Location = new Point(Pad, y), Size = new Size(W - 16 - 2 * Pad, 52), ForeColor = Soft
             });
             group = needPicture;
@@ -4533,7 +4713,7 @@ namespace LivingEarth
                 bool has = look.Id.Length > 0;
                 foreach (Control c in needPicture) c.Enabled = has;
                 foreach (Control c in needClock) c.Enabled = clock.On;
-                foreach (Control c in needNeon) c.Enabled = dash.Style == "neon";
+                foreach (Control c in needNeon) c.Enabled = dash.Style != "classic"; // every style but Classic
                 removeButton.Enabled = has;
                 if (thumbId != look.Id)
                 {
@@ -4777,6 +4957,9 @@ namespace LivingEarth
     {
         // wide rather than tall: the scene switches go in four columns, and the links at the bottom stay clear of the buttons
         private const int W = 760, Pad = 24, Indent = 22, BannerH = 150;
+        // inside a tab (3.0.1): the page's width (the tabs are W - 24 wide, less their border) and its margin
+        private const int PW = W - 32, IP = 16;
+        private Control into; // where Check and Heading put what they make: a tab's page while it is built, then the window
         private static readonly string[] QualityNames =
         {
             "Auto: adjusts to your graphics", "Eco: lightest", "Balanced", "High (recommended)", "Ultra: powerful graphics only"
@@ -4814,6 +4997,16 @@ namespace LivingEarth
         public event EventHandler CheckUpdatesClicked;
         /** "Sky picture, clock and weather..." was clicked: the app opens that window. */
         public event EventHandler SkyClicked;
+
+        /** "Move them on the desktop..." was clicked (3.0.1): the app opens arranging, as the tray's Arrange does. */
+        public event EventHandler ArrangeClicked;
+        private Button arrangeButton;
+
+        /** Arranging needs the wallpaper there: greyed until it is. */
+        public void SetArrangeEnabled(bool on)
+        {
+            if (arrangeButton != null) arrangeButton.Enabled = on;
+        }
         private readonly CheckBox rockBox, treeBox, mistBox, bannersBox, smokeBox, firesBox, lightsBox, starsBox, planesBox, rainbowBox, flagsBox, animalsBox, paraglidersBox, airportBox, panelBox;
         private readonly RadioButton topLeft, topRight, bottomLeft, bottomRight;
         private Place detected, manual;
@@ -4848,77 +5041,89 @@ namespace LivingEarth
             var top = new PictureBox { Location = new Point(0, 0), Size = new Size(W, BannerH) };
             top.Paint += PaintBanner;
             Controls.Add(top);
-            int y = BannerH + 16;
+            int y = BannerH + 12;
 
-            // ---- location
-            y = Heading("Location", y);
-            var loc = new Panel { Location = new Point(0, y), Width = W };
+            // 3.0.1: the settings in four tabs under the banner (it was one long window, 1016 px tall), the same controls
+            var tabs = new TabControl { Location = new Point(12, y), Width = W - 24, Padding = new Point(14, 5) };
+            Controls.Add(tabs);
+            Func<string, TabPage> page = delegate(string name)
+            {
+                var tp = new TabPage(name) { BackColor = Color.White, UseVisualStyleBackColor = false };
+                tabs.TabPages.Add(tp);
+                into = tp;
+                return tp;
+            };
+            int tallest = 0;
+
+            // ---- 1. place and mode
+            var placePage = page("Place and mode");
+            int py = 14;
+            py = Heading("Location", py);
+            var loc = new Panel { Location = new Point(0, py), Width = PW };
             int ly = 0;
-            autoRadio = Radio(loc, "Find my location automatically", Pad, ly);
+            autoRadio = Radio(loc, "Find my location automatically", IP, ly);
             ly += 26;
-            autoStatus = Note(loc, "", Pad + Indent, ly, W - 2 * Pad - Indent - 120, 36);
-            detectButton = MakeButton(loc, "Detect again", W - Pad - 110, ly, 110);
+            autoStatus = Note(loc, "", IP + Indent, ly, PW - 2 * IP - Indent - 120, 36);
+            detectButton = MakeButton(loc, "Detect again", PW - IP - 110, ly, 110);
             ly += 42;
-            manualRadio = Radio(loc, "Choose a place", Pad, ly);
+            manualRadio = Radio(loc, "Choose a place", IP, ly);
             ly += 28;
-            searchBox = new TextBox { Location = new Point(Pad + Indent, ly + 1), Width = W - 2 * Pad - Indent - 120 };
+            searchBox = new TextBox { Location = new Point(IP + Indent, ly + 1), Width = PW - 2 * IP - Indent - 120 };
             loc.Controls.Add(searchBox);
-            searchButton = MakeButton(loc, "Search", W - Pad - 110, ly, 110);
+            searchButton = MakeButton(loc, "Search", PW - IP - 110, ly, 110);
             ly += 34;
-            results = new ListBox { Location = new Point(Pad + Indent, ly), Size = new Size(W - 2 * Pad - Indent, 64), IntegralHeight = false };
+            results = new ListBox { Location = new Point(IP + Indent, ly), Size = new Size(PW - 2 * IP - Indent, 64), IntegralHeight = false };
             loc.Controls.Add(results);
             ly += 68;
-            manualStatus = Note(loc, "Type a city or town, or a latitude and longitude such as 27.99, 86.93.", Pad + Indent, ly, W - 2 * Pad - Indent, 20);
+            manualStatus = Note(loc, "Type a city or town, or a latitude and longitude such as 27.99, 86.93.", IP + Indent, ly, PW - 2 * IP - Indent, 20);
             ly += 24;
             loc.Height = ly;
-            Controls.Add(loc);
-            y += ly + 12;
+            placePage.Controls.Add(loc);
+            py += ly + 12;
 
-            // ---- when to animate
-            y = Heading("Wallpaper mode", y);
-            var modes = new Panel { Location = new Point(0, y), Width = W };
+            // when to animate
+            py = Heading("Wallpaper mode", py);
+            var modes = new Panel { Location = new Point(0, py), Width = PW };
             int my = 0;
-            desktopRadio = Radio(modes, "Animate while you look at the desktop (lightest)", Pad, my);
+            desktopRadio = Radio(modes, "Animate while you look at the desktop (lightest)", IP, my);
             my += 24;
-            maximizedRadio = Radio(modes, "Animate unless a window is maximized or full screen", Pad, my);
+            maximizedRadio = Radio(modes, "Animate unless a window is maximized or full screen", IP, my);
             my += 24;
-            pausedRadio = Radio(modes, "Paused: keep a still picture", Pad, my);
+            pausedRadio = Radio(modes, "Paused: keep a still picture", IP, my);
             my += 26;
             Note(modes, "While you work in an app, every screen holds still, so your apps have the graphics chip to " +
                         "themselves. The light is redrawn once a minute, and it moves on with the real sky when you come back.",
-                        Pad, my, W - 2 * Pad, 34); // two lines at most: measured 30 px
+                        IP, my, PW - 2 * IP, 34); // two lines at most: measured 30 px
             my += 36;
             modes.Height = my;
-            Controls.Add(modes);
-            y += my + 12;
+            placePage.Controls.Add(modes);
+            py += my + 8;
+            tallest = Math.Max(tallest, py);
 
-            // ---- what is in the scene: everything can be turned off, in four columns to keep the window short. The first
-            // is wider, for the road's traffic list.
-            y = Heading("In the scene", y);
-            const int Col1 = 200, ColW = (W - 2 * Pad - Col1) / 3;
-            int c1 = Pad, c2 = Pad + Col1, c3 = c2 + ColW, c4 = c3 + ColW;
-            roadBox = Check("Road", c1, y, s.Road);
-            trafficBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(c1 + 62, y - 2), Width = 102 };
+            // ---- 2. what is in the scene: everything can be turned off. The three with a list first, each list in its own
+            // column beside its switch; then the other switches in three columns, by where they are
+            page("Scene");
+            py = 16;
+            int cw = (PW - 2 * IP) / 3, k1 = IP, k2 = IP + cw, k3 = IP + 2 * cw;
+            // the switches get a set width: sized by themselves they grow once the window is laid out, and would cover
+            // their list's left
+            roadBox = Check("Road", k1, py + 2, s.Road);
+            roadBox.AutoSize = false;
+            roadBox.Size = new Size(62, 22);
+            trafficBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(k1 + 66, py), Width = 120 };
             trafficBox.Items.AddRange(new object[] { "Light traffic", "Normal traffic", "Busy traffic" });
             trafficBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Traffics, s.Traffic));
             trafficBox.Enabled = s.Road;
-            Controls.Add(trafficBox);
+            into.Controls.Add(trafficBox);
             roadBox.CheckedChanged += delegate { trafficBox.Enabled = roadBox.Checked; };
-            birdsBox = Check("Birds", c2, y, s.Birds);
-            treeBox = Check("Tree on the rock", c3, y, s.Tree);
-            leavesBox = Check("Flying leaves", c4, y, s.Leaves);
-            mistBox = Check("Forest mist", c1, y + 24, s.Mist);
-            bannersBox = Check("Clouds on the peaks", c2, y + 24, s.Banners);
-            smokeBox = Check("Village smoke", c3, y + 24, s.Smoke);
-            firesBox = Check("Burning fields", c4, y + 24, s.Fires);
-            lightsBox = Check("Village lights", c1, y + 48, s.Lights);
-            starsBox = Check("Shooting stars", c2, y + 48, s.Stars);
-            planesBox = Check("Aircraft", c3, y + 48, s.Planes);
-            // beside it, how many a day (the window must not grow taller): the list is wider than the box, to say how many
+            planesBox = Check("Aircraft", k2, py + 2, s.Planes);
+            planesBox.AutoSize = false;
+            planesBox.Size = new Size(76, 22);
+            // how many a day: short in the box, with the number in the list
             airBox = new ComboBox
             {
-                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(c3 + 76, y + 46),
-                Width = ColW - 90, DropDownWidth = 190
+                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(k2 + 80, py),
+                Width = 110, DropDownWidth = 190
             };
             airBox.Items.AddRange(AirLong);
             airBox.DrawItem += delegate(object o, DrawItemEventArgs e)
@@ -4934,25 +5139,19 @@ namespace LivingEarth
             };
             airBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Traffics, s.AirTraffic));
             airBox.Enabled = s.Planes;
-            Controls.Add(airBox);
+            into.Controls.Add(airBox);
             planesBox.CheckedChanged += delegate { airBox.Enabled = planesBox.Checked; };
             var airTips = new ToolTip();
             airTips.SetToolTip(airBox, "Air traffic: how many airliners cross the sky in 24 hours. A third as many fly from 23:30 to 05:00.");
             FormClosed += delegate { airTips.Dispose(); };
-            rainbowBox = Check("Rainbow", c4, y + 48, s.Rainbow);
-            flagsBox = Check("Prayer flags", c1, y + 72, s.Flags);
-            animalsBox = Check("Grazing animals", c2, y + 72, s.Animals);
-            // paragliders flying from a slope in view on a good flying day (3.0.0)
-            paraglidersBox = Check("Paragliders", c3, y + 72, s.Paragliders);
-            // beside it, how large they are drawn: short in the box, what each means in the list (as the air traffic's). The
-            // switch gets a set width: sized by itself it grows once the window is laid out, and would cover the list's left
+            // paragliders flying from a slope in view on a good flying day (3.0.0), and how large they are drawn
+            paraglidersBox = Check("Paragliders", k3, py + 2, s.Paragliders);
             paraglidersBox.AutoSize = false;
-            paraglidersBox.Size = new Size(90, 22);
-            int gx = c3 + 92;
+            paraglidersBox.Size = new Size(92, 22);
             gliderBox = new ComboBox
             {
-                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(gx, y + 70),
-                Width = Math.Max(60, c4 - 14 - gx), DropDownWidth = 260 // its right edge under the air traffic's
+                DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Location = new Point(k3 + 96, py),
+                Width = 110, DropDownWidth = 260
             };
             gliderBox.Items.AddRange(GliderLong);
             gliderBox.DrawItem += delegate(object o, DrawItemEventArgs e)
@@ -4968,11 +5167,31 @@ namespace LivingEarth
             };
             gliderBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.GliderSizes, s.GliderSize));
             gliderBox.Enabled = s.Paragliders;
-            Controls.Add(gliderBox);
+            into.Controls.Add(gliderBox);
             paraglidersBox.CheckedChanged += delegate { gliderBox.Enabled = paraglidersBox.Checked; };
             airTips.SetToolTip(gliderBox, "Paraglider size: drawn about twice life size so they can be seen, or at their real size.");
+            py += 38;
+            into.Controls.Add(new Panel { Location = new Point(IP, py), Size = new Size(PW - 2 * IP, 1), BackColor = Color.FromArgb(232, 232, 232) });
+            py += 14;
+            // the rest by where they are: the rock and what is on it, the sky, the valley
+            Sub("On the rock", k1, py);
+            Sub("In the sky", k2, py);
+            Sub("In the valley", k3, py);
+            py += 24;
+            rockBox = Check("Rock (left hill)", k1, py, s.Rock);
+            treeBox = Check("Tree on the rock", k1, py + 24, s.Tree);
+            flagsBox = Check("Prayer flags", k1, py + 48, s.Flags);
+            leavesBox = Check("Flying leaves", k1, py + 72, s.Leaves);
+            animalsBox = Check("Grazing animals", k1, py + 96, s.Animals);
+            birdsBox = Check("Birds", k2, py, s.Birds);
+            starsBox = Check("Shooting stars", k2, py + 24, s.Stars);
+            rainbowBox = Check("Rainbow", k2, py + 48, s.Rainbow);
+            bannersBox = Check("Clouds on the peaks", k2, py + 72, s.Banners);
+            mistBox = Check("Forest mist", k3, py, s.Mist);
+            smokeBox = Check("Village smoke", k3, py + 24, s.Smoke);
+            lightsBox = Check("Village lights", k3, py + 48, s.Lights);
+            firesBox = Check("Burning fields", k3, py + 72, s.Fires);
             // the rock at the left: the tree stands on it, the flags hang from the tree, and the goats graze on it
-            rockBox = Check("Rock (left hill)", c4, y + 72, s.Rock);
             EventHandler onRock = delegate
             {
                 treeBox.Enabled = animalsBox.Enabled = rockBox.Checked;
@@ -4981,49 +5200,69 @@ namespace LivingEarth
             rockBox.CheckedChanged += onRock;
             treeBox.CheckedChanged += onRock;
             onRock(null, EventArgs.Empty);
-            y += 100;
+            py += 128;
+            Note(into, "Turning the road or the rock on or off shapes the mountains again, which takes a few minutes.", IP, py, PW - 2 * IP, 20);
+            py += 28;
+            tallest = Math.Max(tallest, py);
 
-            // ---- the clock and weather panel: whether it shows, its corner (laid out like the screen) and its size
-            int headY = y;
-            y = Heading("Clock and weather panel", y);
-            // on the heading's line, at the right: the window must not grow taller
-            var skyButton = MakeButton(this, "Sky picture, clock and weather...", W - Pad - 232, headY - 4, 232);
+            // ---- 3. the clock and weather panel: whether it shows, its corner (laid out like the screen) and its size; the
+            // window with the sky picture, the clock and the panel's style; arranging; where the weather comes from
+            page("Clock and weather");
+            py = 14;
+            py = Heading("Clock and weather panel", py);
+            panelBox = Check("Show it", IP, py, s.Panel);
+            // a panel of their own, or they would be one group with the radio buttons on the first tab
+            var corners = new Panel { Location = new Point(IP + 100, py), Size = new Size(240, 48) };
+            topLeft = Radio(corners, "Top left", 0, 0);
+            topRight = Radio(corners, "Top right", 116, 0);
+            bottomLeft = Radio(corners, "Bottom left", 0, 24);
+            bottomRight = Radio(corners, "Bottom right", 116, 24);
+            into.Controls.Add(corners);
+            var sizeLabel = new Label { Text = "Size", Location = new Point(IP + 380, py + 4), Size = new Size(34, 18) };
+            into.Controls.Add(sizeLabel);
+            sizeBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(IP + 418, py), Width = 104 };
+            sizeBox.Items.AddRange(new object[] { "Small", "Medium", "Large" });
+            sizeBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.PanelSizes, s.PanelSize));
+            into.Controls.Add(sizeBox);
+            corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = s.Panel;
+            panelBox.CheckedChanged += delegate { corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = panelBox.Checked; };
+            py += 54;
+            Note(into, "With two screens side by side, left and right mean the left and right screen.", IP, py, PW - 2 * IP, 18);
+            py += 30;
+            // the panel's style and the clock in the sky have a window of their own; beside it, moving them on the desktop
+            var skyButton = MakeButton(into, "Sky picture, clock and weather...", IP, py, 232);
             skyButton.Click += delegate
             {
                 var h = SkyClicked;
                 if (h != null) h(this, EventArgs.Empty);
             };
-            panelBox = Check("Show it", Pad, y, s.Panel);
-            // a panel of their own, or they would be one group with the radio buttons above
-            var corners = new Panel { Location = new Point(Pad + 100, y), Size = new Size(240, 48) };
-            topLeft = Radio(corners, "Top left", 0, 0);
-            topRight = Radio(corners, "Top right", 116, 0);
-            bottomLeft = Radio(corners, "Bottom left", 0, 24);
-            bottomRight = Radio(corners, "Bottom right", 116, 24);
-            Controls.Add(corners);
-            var sizeLabel = new Label { Text = "Size", Location = new Point(W - Pad - 104 - 38, y + 4), Size = new Size(34, 18) }; // not taller: the weather source sits below it
-            Controls.Add(sizeLabel);
-            sizeBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(W - Pad - 104, y), Width = 104 };
-            sizeBox.Items.AddRange(new object[] { "Small", "Medium", "Large" });
-            sizeBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.PanelSizes, s.PanelSize));
-            Controls.Add(sizeBox);
-            corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = s.Panel;
-            // the mist and fog the airport near by sees, which forecasts miss (Observer): above where the weather comes from,
-            // on the line the corners leave free (it was in the scene's columns until paragliders took its place)
-            airportBox = Check("Airport weather", Pad + 352, y, s.Airport);
-            panelBox.CheckedChanged += delegate { corners.Enabled = sizeBox.Enabled = sizeLabel.Enabled = panelBox.Checked; };
-            // where the weather at the ground comes from, beside the corners: Open-Meteo, or WeatherAPI.com with a key of
-            // the user's own (WeatherApi)
-            var sourceLabel = new Label { Text = "Weather from", Location = new Point(Pad + 352, y + 28), AutoSize = true };
-            Controls.Add(sourceLabel);
-            sourceBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Pad + 438, y + 24), Width = 122 };
+            arrangeButton = MakeButton(into, "Move them on the desktop...", skyButton.Right + 10, py, 196);
+            arrangeButton.Click += delegate
+            {
+                var h = ArrangeClicked;
+                if (h != null) h(this, EventArgs.Empty);
+            };
+            py += 34;
+            Note(into, "The panel's style (classic, neon, glass, minimal, a bar or a big clock), the clock in the sky and your own " +
+                       "sky picture are in the first. The second lets you drag them where you want them on the desktop.", IP, py, PW - 2 * IP, 34);
+            py += 44;
+            py = Heading("Weather", py);
+            // the mist and fog the airport near by sees, which forecasts miss (Observer)
+            airportBox = Check("Airport weather: the fog and mist the nearest airport reports", IP, py, s.Airport);
+            py += 28;
+            // where the weather at the ground comes from: Open-Meteo, or WeatherAPI.com with a key of the user's own (WeatherApi)
+            var sourceLabel = new Label { Text = "Weather from", Location = new Point(IP, py + 4), AutoSize = true };
+            into.Controls.Add(sourceLabel);
+            sourceBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(IP + 90, py), Width = 130 };
             sourceBox.Items.AddRange(new object[] { "Open-Meteo", "WeatherAPI.com" });
             sourceBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Sources, s.Source));
-            Controls.Add(sourceBox);
-            keyBox = new TextBox { Location = new Point(Pad + 566, y + 24), Width = W - 2 * Pad - 566, Text = s.WeatherApiKey, UseSystemPasswordChar = true, MaxLength = 64 };
-            Controls.Add(keyBox);
-            keyBox.Enabled = sourceBox.SelectedIndex == 1;
-            sourceBox.SelectedIndexChanged += delegate { keyBox.Enabled = sourceBox.SelectedIndex == 1; };
+            into.Controls.Add(sourceBox);
+            var keyLabel = new Label { Text = "Key", Location = new Point(sourceBox.Right + 16, py + 4), AutoSize = true };
+            into.Controls.Add(keyLabel);
+            keyBox = new TextBox { Location = new Point(sourceBox.Right + 48, py), Width = PW - IP - (sourceBox.Right + 48), Text = s.WeatherApiKey, UseSystemPasswordChar = true, MaxLength = 64 };
+            into.Controls.Add(keyBox);
+            keyBox.Enabled = keyLabel.Enabled = sourceBox.SelectedIndex == 1;
+            sourceBox.SelectedIndexChanged += delegate { keyBox.Enabled = keyLabel.Enabled = sourceBox.SelectedIndex == 1; };
             var sourceTips = new ToolTip();
             FormClosed += delegate { sourceTips.Dispose(); };
             const string KeyTip = "WeatherAPI.com needs a free key of your own: sign up at weatherapi.com and paste it here.\n" +
@@ -5032,26 +5271,28 @@ namespace LivingEarth
             sourceTips.SetToolTip(sourceBox, KeyTip);
             sourceTips.SetToolTip(keyBox, KeyTip);
             sourceTips.SetToolTip(sourceLabel, KeyTip);
-            y += 52;
-            Note(this, "Turning the road or the rock on or off shapes the mountains again, which takes a few minutes. " +
-                       "With two screens side by side, left and right mean the left and right screen.", Pad, y, W - 2 * Pad, 34);
-            y += 36 + 12;
+            py += 30;
+            Note(into, "WeatherAPI.com needs a free key of your own; it stays on this PC, encrypted for your Windows account.", IP, py, PW - 2 * IP, 18);
+            py += 26;
+            tallest = Math.Max(tallest, py);
 
-            // ---- quality and start-up
-            y = Heading("Quality and start-up", y);
-            var ql = new Label { Text = "Quality", Location = new Point(Pad, y + 4), AutoSize = true };
-            Controls.Add(ql);
-            qualityBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Pad + 72, y), Width = 214 };
+            // ---- 4. quality and start-up
+            page("Start-up and quality");
+            py = 14;
+            py = Heading("Quality", py);
+            var ql = new Label { Text = "Quality", Location = new Point(IP, py + 4), AutoSize = true };
+            into.Controls.Add(ql);
+            qualityBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(IP + 72, py), Width = 214 };
             qualityBox.Items.AddRange(QualityNames);
             qualityBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Qualities, s.Quality));
-            Controls.Add(qualityBox);
-            // what draws it, on the same line: the window grows wider, not taller
-            var dl = new Label { Text = "Draw with", Location = new Point(qualityBox.Right + 20, y + 4), AutoSize = true };
-            Controls.Add(dl);
-            deviceBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(dl.Left + dl.PreferredWidth + 8, y), Width = 160 };
+            into.Controls.Add(qualityBox);
+            // what draws it, on the same line
+            var dl = new Label { Text = "Draw with", Location = new Point(qualityBox.Right + 24, py + 4), AutoSize = true };
+            into.Controls.Add(dl);
+            deviceBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(qualityBox.Right + 96, py), Width = 170 };
             deviceBox.Items.AddRange(DeviceNames);
             deviceBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Devices, s.Device));
-            Controls.Add(deviceBox);
+            into.Controls.Add(deviceBox);
             var deviceTips = new ToolTip { AutoPopDelay = 20000 };
             string deviceTip =
                 "Automatic: a graphics card draws at full speed. Graphics built into the processor, like Intel UHD, get a\n" +
@@ -5062,20 +5303,25 @@ namespace LivingEarth
             deviceTips.SetToolTip(deviceBox, deviceTip);
             deviceTips.SetToolTip(dl, deviceTip);
             FormClosed += delegate { deviceTips.Dispose(); };
-            startupBox = new CheckBox { Text = "Start with Windows", Checked = startWithWindows, Location = new Point(deviceBox.Right + 20, y + 3), AutoSize = true };
-            Controls.Add(startupBox);
-            y += 34;
-            windowsBox = Check("Show the scene in Windows Settings too, as the desktop background picture", Pad, y, s.WindowsBackground);
-            // on the same line, at the right: the window must not grow taller, or it no longer fits a 1080 screen
-            updateBox = Check("Update automatically", Pad, y, s.AutoUpdate);
-            updateBox.Left = Math.Min(startupBox.Left, W - Pad - updateBox.PreferredSize.Width); // under Start with Windows
+            py += 32;
+            Note(into, "Draw with: hover over it for what each means. Automatic suits nearly every PC.", IP, py, PW - 2 * IP, 18);
+            py += 30;
+            py = Heading("Start-up", py);
+            startupBox = new CheckBox { Text = "Start with Windows", Checked = startWithWindows, Location = new Point(IP, py), AutoSize = true };
+            into.Controls.Add(startupBox);
+            py += 26;
+            windowsBox = Check("Show the scene in Windows Settings too, as the desktop background picture", IP, py, s.WindowsBackground);
+            py += 22;
+            Note(into, "A still for the time of day, so Personalization shows it. Exit puts your own picture back.", IP + Indent - 3, py, PW - 2 * IP - Indent, 18);
+            py += 30;
+            py = Heading("Updates", py);
+            updateBox = Check("Update automatically", IP, py, s.AutoUpdate);
             updateTips = new ToolTip { AutoPopDelay = 20000 };
             updateTips.SetToolTip(updateBox, "Looks on GitHub twice a day. A new version is downloaded, checked against the SHA-256 GitHub gives,\n" +
                                              "and put in while the PC is locked, or at the next start. Check for updates looks now.");
-            y += 22;
-            // narrower, to leave room at the right for the update button under "Update automatically"
-            Note(this, "A still for the time of day, so Personalization shows it. Exit puts your own picture back.", Pad + Indent - 3, y, W - 2 * Pad - Indent - 166, 18);
-            updateButton = MakeButton(this, UpdateIdle, W - Pad - 150, y - 6, 150);
+            py += 26;
+            // under Update automatically
+            updateButton = MakeButton(into, UpdateIdle, IP + Indent - 3, py, 170);
             updateTips.SetToolTip(updateButton, UpdateIdleTip);
             updateButton.Click += delegate
             {
@@ -5092,7 +5338,13 @@ namespace LivingEarth
                 updateReset.Dispose();
                 updateTips.Dispose();
             };
-            y += 28;
+            py += 36;
+            tallest = Math.Max(tallest, py);
+            into = this;
+
+            // as tall as the tallest page, with room for the tabs' row (taller than ItemSize says, with the padding) and the border
+            tabs.Height = tallest + 44;
+            y = tabs.Bottom + 12;
 
             Controls.Add(new Panel { Location = new Point(0, y), Size = new Size(W, 1), BackColor = Color.FromArgb(228, 228, 228) });
             y += 16;
@@ -5184,7 +5436,8 @@ namespace LivingEarth
         }
 
         /**
-         * About 860 px tall at 100% scale, so at 125% or more on a 1080p screen the window would run off the bottom.
+         * About 690 px tall at 100% scale since 3.0.1's tabs (1016 before), so only at 150% or more on a 1080p screen would
+         * it run off the bottom.
          * Then it takes the screen's height and scrolls, a little wider so the scroll bar covers nothing.
          */
         internal void FitTo(Rectangle area)
@@ -5330,19 +5583,25 @@ namespace LivingEarth
 
         private int Heading(string text, int y)
         {
-            HeadingAt(text, Pad, y);
+            HeadingAt(text, into != null && into != this ? IP : Pad, y);
             return y + 28;
         }
 
         private void HeadingAt(string text, int x, int y)
         {
-            Controls.Add(new Label { Text = text, Location = new Point(x, y), AutoSize = true, Font = new Font("Segoe UI Semibold", 10.5F), ForeColor = Ink });
+            (into ?? this).Controls.Add(new Label { Text = text, Location = new Point(x, y), AutoSize = true, Font = new Font("Segoe UI Semibold", 10.5F), ForeColor = Ink });
+        }
+
+        /** A small heading over a column of switches. */
+        private void Sub(string text, int x, int y)
+        {
+            (into ?? this).Controls.Add(new Label { Text = text, Location = new Point(x, y), AutoSize = true, Font = new Font("Segoe UI Semibold", 9F), ForeColor = Soft });
         }
 
         private CheckBox Check(string text, int x, int y, bool on)
         {
             var c = new CheckBox { Text = text, Checked = on, Location = new Point(x, y), AutoSize = true };
-            Controls.Add(c);
+            (into ?? this).Controls.Add(c);
             return c;
         }
 

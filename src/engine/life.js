@@ -395,9 +395,14 @@
           if (g) g.wait = Math.min(g.wait, g.t + 3);
           else if (!this.gliders.some((x) => x.stage === 'inflate' || x.stage === 'run')) this.gliders.push(Object.assign(this._newGlider(), { wait: 4, forced: true }));
         } else {
+          // two circling up in a thermal off the takeoff (no more than two in one: 3.0.1), and a third leaving it to roam
           const th = this._newThermal(this.state, true);
           this.thermals.push(th);
-          for (let i = 0; i < 3; i++) this.gliders.push(this._gliderInThermal(th, 0.08 + i * 0.13 + rand(0, 0.05), true));
+          for (let i = 0; i < 2; i++) this.gliders.push(this._gliderInThermal(th, 0.08 + i * 0.15 + rand(0, 0.05), true));
+          const off = this._gliderInThermal(th, 0.35, true);
+          Object.assign(off, { mode: 'cruise', thermal: null, left: th, bank: 0 });
+          off.aim = this._roamPoint(off);
+          this.gliders.push(off);
         }
         return;
       }
@@ -2730,10 +2735,13 @@
     /**
      * Paragliders fly from a takeoff in view (Renderer.planFlyingSite) as they do from the Himalayan foothill sites: on a
      * fair day in flying hours (Life.flyable), one launching every few minutes, six in the air at most. Each lays out
-     * its wing on the slope, pulls it up over its head (some 3.5 s), runs down the slope and is off; then it glides out,
-     * looks for thermals and circles up in them (the gaggle all turning the same way), soars the slope when the wind
-     * blows onto it, and after 10 to 40 minutes comes down to the landing field, losing height in turns over it and
-     * landing into the field. Where there is no field in view it flies off down the valley. The flight is worked out as
+     * its wing on the slope, pulls it up over its head (some 3.5 s), runs down the slope and is off. Then it roams the
+     * picture as a bird would (3.0.1): legs to somewhere else in view, across and near (to under a kilometre from the
+     * viewer) and far in turn, climbing on the way in thermals born all over the land in view (two at most in one,
+     * circling only a few hundred metres up before going on), or soaring the slope when the wind blows onto it. After 10
+     * to 40 minutes, or when it can only just glide home, it comes in to the landing field, always the same one and
+     * always in sight (Renderer.planFlyingSite; the takeoff's meadow if no field is in view): to a gate downwind of it,
+     * down in turns there while too high, then into the wind to its spot and onto the ground. The flight is worked out as
      * the real thing: 38 km/h through the air and 1.1 m/s down (about 9.5 to 1), more in turns; a turn's rate from its
      * bank; the wind carries them and the thermals alike; they keep clear of the land (flyingSite.ground). A tandem
      * (a bigger wing, two people) now and then.
@@ -2764,18 +2772,22 @@
       return smooth(20, 45, state.astro.sunAltDeg) * (1 - 0.8 * state.weather.overcast) * smooth(9.5, 11.5, h) * (1 - smooth(15, 17.5, h));
     }
 
-    /** The land's height (km) at x, z from a grid (Renderer._groundGrid), held at its edge outside it. */
+    /**
+     * The land's height (km) at x, z from a grid, held at its edge outside it: { x0, z0, step, nx, nz, h } (3.0.1: the
+     * heights the flying site was planned on, the whole view out to 4.8 km; n for a square one).
+     */
     static groundAt(g, x, z) {
       if (!g) return -Infinity;
-      const n = g.n;
-      const fx = clamp((x - g.x0) / g.step, 0, n - 1.001);
-      const fz = clamp((z - g.z0) / g.step, 0, n - 1.001);
+      const nx = g.nx || g.n;
+      const nz = g.nz || g.n;
+      const fx = clamp((x - g.x0) / g.step, 0, nx - 1.001);
+      const fz = clamp((z - g.z0) / g.step, 0, nz - 1.001);
       const i = Math.floor(fx);
       const j = Math.floor(fz);
       const u = fx - i;
       const v = fz - j;
       const h = g.h;
-      return (h[j * n + i] * (1 - u) + h[j * n + i + 1] * u) * (1 - v) + (h[(j + 1) * n + i] * (1 - u) + h[(j + 1) * n + i + 1] * u) * v;
+      return (h[j * nx + i] * (1 - u) + h[j * nx + i + 1] * u) * (1 - v) + (h[(j + 1) * nx + i] * (1 - u) + h[(j + 1) * nx + i + 1] * u) * v;
     }
 
     _ground(x, z) {
@@ -2807,11 +2819,17 @@
         scheme: Math.floor(Math.random() * 6),
         aloft: rand(600, 2400) * (tandem ? 0.8 : 1),
         flown: 0,
-        mode: 'search',
+        mode: 'cruise',
         thermal: null,
         left: null, // the thermal it last left, not to go straight back to
         aim: null,
+        legT: 0,
+        near: Math.random() < 0.5, // its next leg near the viewer or far off (they take turns)
+        want: T.y + rand(0.1, 0.35), // below this it looks for a thermal
+        climbTo: 0,
         beat: Math.random() < 0.5 ? -1 : 1,
+        spot: [rand(-0.02, 0.02), rand(-0.02, 0.02)], // where in the field it lands, a few metres from the others
+        final: false,
         forced: false,
       };
     }
@@ -2834,22 +2852,48 @@
         thermal: th,
         forced,
       });
+      // up only so far in it, then off somewhere else (3.0.1: before, up to its top, 1.4 km over the takeoff)
+      g.climbTo = Math.min(th.top - 0.02, g.pos[1] + rand(0.5, 0.9));
       return g;
     }
 
+    /**
+     * A thermal: near the takeoff (close: the test panel), or anywhere over the land the gliders roam in the picture,
+     * near or far (3.0.1: before, only in front of the takeoff). Its top 0.5 to 1 km over the takeoff, or 0.3 km over
+     * the land under it, under the cloud base: among the mountains in the picture, not high in the blue.
+     */
     _newThermal(state, close = false) {
       const T = this.flyingSite.takeoff;
-      const across = close ? rand(-0.25, 0.25) : rand(-1.3, 1.3);
-      const out = close ? rand(0.12, 0.3) : rand(0.1, 1.1);
+      const v = this._view;
+      let x;
+      let z;
+      // half of them over the sunny slopes round the takeoff, as at real sites (a glider just off the hill finds one), the
+      // rest anywhere over the land in the picture, where those roaming find them
+      if (close || !v || Math.random() < 0.5) {
+        const across = close ? rand(-0.25, 0.25) : rand(-1.3, 1.3);
+        const out = close ? rand(0.12, 0.3) : rand(0.1, 1.1);
+        x = T.x - T.dir[1] * across + T.dir[0] * out;
+        z = T.z + T.dir[0] * across + T.dir[1] * out;
+      } else {
+        const half = v.hfov / 2 - 0.08 * v.hfov;
+        for (let k = 0; k < 24; k++) {
+          const a = rand(-half, half);
+          const r = rand(1, 4.4);
+          x = Math.sin(a) * r;
+          z = Math.cos(a) * r;
+          if (this._seenAt(x, T.y + 0.3, z)) break;
+        }
+      }
       const power = close ? Math.max(Life.thermalPower(state), 0.6) : Life.thermalPower(state);
-      let top = T.y + rand(0.5, 1.4) * (0.5 + 0.5 * power);
+      const under = this._ground(x, z);
+      let top = Math.max(T.y + rand(0.5, 1) * (0.6 + 0.4 * power), (isFinite(under) ? under : T.y) + 0.3);
       const base = state.weather.cloudBase;
       if (base > T.y + 0.4) top = Math.min(top, base - 0.1); // cumulus caps it
       return {
-        x: T.x - T.dir[1] * across + T.dir[0] * out,
-        z: T.z + T.dir[0] * across + T.dir[1] * out,
-        r: rand(0.05, 0.1),
-        climb: rand(0.0012, 0.003) * (0.4 + 0.6 * power),
+        x,
+        z,
+        r: rand(0.08, 0.15),
+        climb: rand(0.0025, 0.0045) * (0.5 + 0.5 * power), // 2.5 to 4.5 m/s in the core at midday, as Himalayan thermals go
         top,
         age: close ? 60 : 0,
         life: rand(360, 1200),
@@ -2895,20 +2939,34 @@
       for (let i = 0; i < n; i++) this._glideStep(step, state, ok);
     }
 
-    /** The first look on a good flying day: some already in the air, circling in a thermal or gliding on. */
+    /**
+     * The first look on a good flying day: some already in the air, each somewhere of its own in the picture, one
+     * perhaps circling up in a thermal (3.0.1: before, all in one thermal, one over another like beads on a string).
+     */
     _seedGliders(state, ok) {
       this._glidersSeeded = true;
       const count = Math.round(rand(1, 4) * ok);
-      if (!count) return;
-      const th = this._newThermal(state, false);
-      th.age = rand(60, 300);
-      this.thermals.push(th);
+      const T = this.flyingSite.takeoff;
       for (let i = 0; i < count; i++) {
-        const g = this._gliderInThermal(th, rand(0.05, Math.max(0.1, th.top - this.flyingSite.takeoff.y - 0.05)));
-        if (i === count - 1 && count > 1) {
-          g.mode = 'search';
-          g.thermal = null;
-          g.bank = 0;
+        let g = null;
+        if (i === 0 && Math.random() < 0.6) {
+          const th = this._newThermal(state, false);
+          th.age = rand(60, 300);
+          this.thermals.push(th);
+          const at = Math.max(th.top - 0.45, this._ground(th.x, th.z) + 0.15, T.y + 0.05) - T.y;
+          if (at < th.top - T.y - 0.1) g = this._gliderInThermal(th, at);
+        }
+        if (!g) {
+          // gliding on, part way along a leg from over the takeoff
+          g = Object.assign(this._newGlider(), { stage: 'fly', inflate: 1, speed: GLIDE.v, flown: rand(60, 600) });
+          g.pos = [T.x + T.dir[0] * 0.2, T.y + rand(0.15, 0.45), T.z + T.dir[1] * 0.2];
+          const aim = this._roamPoint(g);
+          if (!aim) continue;
+          const s = rand(0.2, 0.8);
+          const y = g.pos[1] - Math.hypot(aim[0] - g.pos[0], aim[1] - g.pos[2]) * s * (GLIDE.sink / GLIDE.v);
+          g.pos = [g.pos[0] + (aim[0] - g.pos[0]) * s, y, g.pos[2] + (aim[1] - g.pos[2]) * s];
+          g.head = Math.atan2(aim[0] - g.pos[0], aim[1] - g.pos[2]);
+          g.aim = aim;
         }
         this.gliders.push(g);
       }
@@ -2916,21 +2974,30 @@
 
     _glideStep(dt, state, ok) {
       const wv = state.windVel || [0, 0, 0];
-      // thermals: born over the sunny slopes in front of the takeoff, carried off by the wind, and gone in 6 to 20 minutes
+      // thermals: born over the sunny land in the picture, carried off by the wind, and gone in 6 to 20 minutes
       const power = Life.thermalPower(state);
       if (power > 0.05) {
         this._nextThermal -= dt * power;
         if (this._nextThermal <= 0) {
-          this._nextThermal = rand(60, 180);
-          if (this.thermals.length < 4) this.thermals.push(this._newThermal(state));
+          this._nextThermal = rand(40, 120);
+          // (the first two of the day already going, so the first launches find one)
+          if (this.thermals.length < 6) this.thermals.push(Object.assign(this._newThermal(state), this.thermals.length < 2 ? { age: 40 } : {}));
         }
       }
+      // the house thermal: one over the slope just out from the takeoff whenever the sun is working, as at real sites,
+      // so a glider just off the hill finds lift (3.0.1: where the field in view is about the takeoff's height, they
+      // reach it only by climbing first)
+      // (two of them, a little either side, so the gaggle need not stand in one)
+      if (power > 0.2 && this.thermals.filter((th) => th.house).length < 2) this.thermals.push(Object.assign(this._newThermal(state, true), { house: true, age: 40 }));
       for (const th of this.thermals) {
         th.age += dt;
+        // (a house thermal keeps rising from the same spot on the slope, bubble after bubble: it is not carried off)
+        if (th.house) continue;
         th.x += wv[0] * dt;
         th.z += wv[2] * dt;
       }
-      this.thermals = this.thermals.filter((th) => th.age < th.life);
+      // (one carried past 4.6 km by the wind is gone: past where the land is known, and the gliders don't follow it)
+      this.thermals = this.thermals.filter((th) => th.age < th.life && Math.hypot(th.x, th.z) < 4.6);
       // launches: one at a time from the takeoff, not with the wind from behind
       const onTakeoff = this.gliders.some((g) => g.stage === 'ready' || g.stage === 'inflate' || g.stage === 'run');
       if (ok > 0.05 && !onTakeoff && this.gliders.length < 6 && this._upSlope(state) > -0.002) {
@@ -2952,6 +3019,14 @@
         if (g.t >= g.wait) {
           // a launch needs the air: with the day over or the weather turned, the wing is packed up again
           if (ok < 0.05 && !g.forced) return this._goGlider(g, 'packing');
+          // and where the field is not in an easy glide below, a cycle: a thermal near the takeoff with room in it, or the
+          // wind holding them up on the slope; till then the pilot waits on the launch, as pilots do (3.0.1)
+          const cycle = this._cycle(state);
+          if (!g.forced && !cycle) {
+            g.wait = g.t + rand(8, 25);
+            return;
+          }
+          if (cycle && cycle !== true) g.thermal = g.cycle = cycle; // it launches into that one, and flies straight to it
           g.stage = 'inflate';
           g.t = 0;
         }
@@ -2987,17 +3062,31 @@
         g.pos[1] = Math.max(g.pos[1] - 0.003 * dt, Math.min(g.pos[1], this._ground(g.pos[0], g.pos[2])));
         g.inflate = 1 - smooth(1, 4, g.t);
         if (g.stage === 'packing') g.inflate = 0;
-        g.alpha = 1 - smooth(g.stay - 5, g.stay, g.t);
+        g.alpha = 1 - smooth(g.stay - 12, g.stay, g.t); // fading slowly away, over its last 12 s on the ground
         if (g.t >= g.stay) g.stage = 'gone';
         return;
       }
       this._flyGlider(g, dt, state, ok);
     }
 
+    /**
+     * Whether a launch now finds lift: a thermal off the takeoff with room in it (it, to fly to), the field an easy glide
+     * below or the wind holding them up on the slope (true), or nothing (null).
+     */
+    _cycle(state) {
+      const T = this.flyingSite.takeoff;
+      const L = this._landing();
+      // (one with two and a half minutes or more left in it: its last minute and a half fades away)
+      const th = this.thermals.find((x) => x.age >= 30 && x.age < x.life - 150 && x.top > T.y + 0.2 && Math.hypot(x.x - T.x, x.z - T.z) < 0.6 && this.gliders.filter((o) => o.thermal === x).length < 2);
+      if (th) return th;
+      if (!L.top && T.y - L.y >= Math.hypot(L.x - T.x, L.z - T.z) / 6 + 0.1) return true;
+      return this._upSlope(state) * 0.35 > GLIDE.sink ? true : null;
+    }
+
     _goGlider(g, stage) {
       g.stage = stage;
       g.t = 0;
-      g.stay = stage === 'packing' ? 8 : rand(30, 70);
+      g.stay = stage === 'packing' ? 12 : rand(25, 45);
     }
 
     /** On foot on the takeoff: down the slope, the feet on the ground. */
@@ -3008,10 +3097,135 @@
       g.pos[1] = T.y + (isFinite(fall) ? fall : 0);
     }
 
+    /** Where they land: the field in sight (Renderer.planFlyingSite), or with none, back on the takeoff's meadow. */
+    _landing() {
+      const S = this.flyingSite;
+      if (S.landing) return S.landing;
+      const T = S.takeoff;
+      if (!S._top) S._top = { x: T.x - T.dir[1] * 0.04, y: T.y, z: T.z + T.dir[0] * 0.04, top: true };
+      return S._top;
+    }
+
+    /**
+     * Whether a point shows (3.0.1): well inside the picture, on a screen (the site's rects), and not where the tree
+     * stands in front of it. Where gliders roam and thermals are born.
+     */
+    _seenAt(x, y, z) {
+      const v = this._view;
+      if (!v) return true;
+      const pr = this._project(x, y, z);
+      if (!(pr.r > 0.3) || Math.abs(pr.a) > v.hfov / 2 - 0.05 * v.hfov || pr.sy < 0.06 * v.h || pr.sy > 0.94 * v.h) return false;
+      const S = this.flyingSite;
+      if (S.avoid && pr.a > S.avoid[0] && pr.a < S.avoid[1]) return false;
+      if (S.rects) {
+        const fx = pr.sx / v.w;
+        const fy = pr.sy / v.h;
+        return S.rects.some((q) => fx >= q[0] && fx < q[2] && fy >= q[1] + 0.06 * (q[3] - q[1]) && fy < q[3] - 0.04 * (q[3] - q[1]));
+      }
+      return true;
+    }
+
+    /**
+     * Where a roaming glider makes for next (3.0.1, the user: "roam around random area like bird, come close and
+     * distance"): somewhere else in the picture, the other way across from where it is, and near (0.9 to 2 km off) and
+     * far (2.6 to 4.5 km) in turn; reached gliding with the land 120 m or more below the whole way, seen there, and from
+     * where it can still glide to the field. [x, z], or null when nowhere will do from here.
+     */
+    _roamPoint(g) {
+      const v = this._view;
+      if (!v) return null;
+      const L = this._landing();
+      const p = g.pos;
+      const a0 = Math.atan2(p[0], p[2]);
+      const half = v.hfov / 2 - 0.06 * v.hfov;
+      g.near = !g.near;
+      for (let k = 0; k < 40; k++) {
+        const swing = rand(0.4, 1) * half * (k < 20 ? 1 : 0.5);
+        const a = clamp(a0 + (a0 > 0 ? -1 : 1) * swing, -half, half);
+        const r = g.near === k < 30 ? rand(0.9, 2) : rand(2.6, 4.5);
+        const x = Math.sin(a) * r;
+        const z = Math.cos(a) * r;
+        const d = Math.hypot(x - p[0], z - p[2]);
+        const y = p[1] - d * (GLIDE.sink / GLIDE.v) * 1.15; // its height there, gliding (a little more in its turns)
+        if (y - L.y < Math.hypot(L.x - x, L.z - z) / 6 + 0.08) continue;
+        if (!this._seenAt(x, y, z)) continue;
+        let clear = true;
+        for (let i = 1; i <= 10 && clear; i++) {
+          const s = i / 10;
+          if (this._ground(p[0] + (x - p[0]) * s, p[2] + (z - p[2]) * s) > p[1] + (y - p[1]) * s - 0.12) clear = false;
+        }
+        if (clear) return [x, z];
+      }
+      return null;
+    }
+
+    /**
+     * Where it joins the landing: 250 m downwind of the field, so it lands into the wind (in calm air, on the takeoff's
+     * side, so it lands coming towards the viewer), over land no higher than the field; for the takeoff's meadow, 300 m
+     * out over the valley, to land up the slope. [x, z, height].
+     */
+    _landGate(L, wv) {
+      const T = this.flyingSite.takeoff;
+      if (L.top) return [T.x + T.dir[0] * 0.3, T.z + T.dir[1] * 0.3, L.y + 0.06];
+      const ws = Math.hypot(wv[0], wv[2]);
+      const base = ws > 0.0008 ? Math.atan2(wv[0], wv[2]) : Math.atan2(-T.dir[0], -T.dir[1]);
+      for (const turn of [0, 0.6, -0.6, 1.2, -1.2, Math.PI]) {
+        const x = L.x + Math.sin(base + turn) * 0.25;
+        const z = L.z + Math.cos(base + turn) * 0.25;
+        const h = this._ground(x, z);
+        if (!(h > L.y + 0.03)) return [x, z, Math.max(L.y + 0.06, h + 0.05)];
+      }
+      return [L.x, L.z, L.y + 0.06];
+    }
+
+    /**
+     * Coming in to land, always in the same field (3.0.1): to its gate, down in turns there with big ears while too
+     * high, then the final glide into the wind to its spot, and onto the ground. Returns the bank and the extra sink;
+     * on touching down it has landed (stage 'landed').
+     */
+    _homeGlider(g, L, wv) {
+      const p = g.pos;
+      const sx = L.x + g.spot[0];
+      const sz = L.z + g.spot[1];
+      const under = this._ground(sx, sz);
+      const sy = isFinite(under) ? under : L.y;
+      const gate = this._landGate(L, wv);
+      const high = p[1] - sy;
+      const dS = Math.hypot(sx - p[0], sz - p[2]);
+      let bank = 0;
+      let extra = 0;
+      if (!g.final) {
+        const dG = Math.hypot(gate[0] - p[0], gate[1] - p[2]);
+        const gateH = gate[2] - sy;
+        if (high < dS / 6 + 0.015) g.final = true; // no height to spare: straight in
+        else if (dG > 0.08) {
+          bank = this._steer(g, gate[0], gate[1]);
+          if (high > gateH + dG / 6 + 0.08) extra = 0.0012; // down on the way, with big ears
+        } else if (high > gateH + 0.03) {
+          bank = 35 * D2R * (g.beat || 1); // turns over the gate, with big ears, down to its height
+          extra = 0.0012;
+        } else g.final = true;
+      }
+      if (g.final) {
+        bank = this._steer(g, sx, sz);
+        // the sink it takes to arrive there: brakes, or the speed bar
+        const need = (GLIDE.v * Math.max(high, 0)) / Math.max(dS, 0.02);
+        extra = clamp(need - GLIDE.sink, 0, 0.0015);
+        if (dS < 0.03 && high > 0.015) g.final = false; // over it still high: round again
+        // touching down: its feet on the land right under it (on the takeoff's slope that is not the spot's height)
+        const floor = this._ground(p[0], p[2]);
+        if (dS < 0.06 && p[1] - floor < 0.004) {
+          p[1] = floor;
+          this._goGlider(g, 'landed');
+        }
+      }
+      return [bank, extra];
+    }
+
     _flyGlider(g, dt, state, ok) {
       const S = this.flyingSite;
       const T = S.takeoff;
-      const L = S.landing;
+      const L = this._landing();
       const wv = state.windVel || [0, 0, 0];
       g.flown += dt;
       g.alpha = Math.min(1, g.alpha + dt / 3);
@@ -3021,95 +3235,117 @@
       const p = g.pos;
       const ground = this._ground(p[0], p[2]);
       const above = p[1] - ground;
-      if (g.mode !== 'home' && (g.flown > g.aloft || (above < 0.12 && this._lift(p[0], p[1], p[2], state) < GLIDE.sink * 0.8 && g.flown > 90))) {
-        g.mode = 'home';
-        g.thermal = null;
+      let lift = this._lift(p[0], p[1], p[2], state);
+      if (g.mode !== 'home') {
+        // home: its time is up; it can only just glide to the field from here; or it is low with nothing holding it up.
+        // "Only just": once it has been well above it, a 6 to 1 glide and 60 m over (height to spare for a headwind and
+        // the approach, so it lands on its spot); before that (just off the hill, looking for its first climb), the last
+        // chance, 7 to 1 and 20 m (3.0.1: from a takeoff not far above its field, they turned for home at once)
+        const d = Math.hypot(L.x - p[0], L.z - p[2]);
+        const reach = d / 6 + 0.06;
+        if (p[1] - L.y > reach + 0.05) g.high = true;
+        const climbing = g.mode === 'circle' && lift > GLIDE.sink;
+        // (and not while it is too low to glide there at all, the field about the takeoff's height: it climbs first)
+        const short = g.high ? p[1] - L.y < reach : p[1] - L.y > d / 12 && p[1] - L.y < d / 7 + 0.02;
+        const toCycle = g.cycle && this.thermals.includes(g.cycle) && g.flown < 150;
+        // (low: under 40 m over the land, not making for its cycle nor working a thermal, and nothing holding it up)
+        const working = g.mode === 'circle' && g.thermal && this.thermals.includes(g.thermal);
+        if (g.flown > g.aloft || (!climbing && !toCycle && g.flown > 30 && short) || (!toCycle && !working && above < 0.04 && lift < GLIDE.sink * 0.8 && g.flown > 90)) {
+          g.mode = 'home';
+          g.thermal = null;
+          g.final = false;
+        }
       }
       let bank = 0;
-      let extra = 0; // more sink: big ears or a spiral, to come down
-      let lift = this._lift(p[0], p[1], p[2], state);
+      let extra = 0; // more sink: big ears or brakes, to come down
       if (g.mode === 'home') {
         lift = 0; // (over the flat fields there is little, and the pilot flies through what there is)
-        if (L) {
-          const dx = L.x - p[0];
-          const dz = L.z - p[2];
-          const d = Math.hypot(dx, dz);
-          const high = p[1] - L.y;
-          if (high > d / 5 + 0.06) {
-            // too high to land: down in turns over the field, with big ears
-            bank = d > 0.2 ? this._steer(g, L.x, L.z) : 35 * D2R * (g.beat || 1);
-            extra = 0.0012;
-          } else {
-            // the final glide, into the field: the sink it takes to arrive there (brakes, or the speed bar)
-            bank = this._steer(g, L.x, L.z);
-            const need = (GLIDE.v * Math.max(high, 0)) / Math.max(d, 0.02);
-            extra = clamp(need - GLIDE.sink, 0, 0.0015);
-          }
-          if (d < 0.08 && high < 0.004) {
-            p[1] = Math.min(p[1], Math.max(L.y, ground));
-            return this._goGlider(g, 'landed');
-          }
-        } else {
-          // no field in view: down the valley and away
-          bank = this._steer(g, T.x + T.dir[0] * 8 + (g.beat || 1) * T.dir[1] * 4, T.z + T.dir[1] * 8 - (g.beat || 1) * T.dir[0] * 4);
-          const pr = this._view ? this._project(p[0], p[1], p[2]) : null;
-          if (pr && !this._inView(pr, 60) && g.t > 5) g.stage = 'gone';
-        }
-      } else if (g.mode === 'circle' && g.thermal && this.thermals.includes(g.thermal) && p[1] < g.thermal.top - 0.02) {
+        [bank, extra] = this._homeGlider(g, L, wv);
+        if (g.stage !== 'fly') return;
+      } else if (g.mode === 'circle' && g.thermal && this.thermals.includes(g.thermal) && p[1] < Math.min(g.thermal.top - 0.02, g.climbTo || Infinity)) {
         // circling: the gaggle's way round; flatter while heading in to the core, which moves the circle there
         const th = g.thermal;
         const dx = th.x - p[0];
         const dz = th.z - p[2];
         const d = Math.hypot(dx, dz);
-        if (d > th.r * 4) {
-          g.mode = 'search';
+        if (d > th.r * 4 || Math.hypot(p[0], p[2]) > 4.5) {
+          // lost it, or drifted with it to where the land is not known (past 4.5 km): on again
+          g.mode = 'cruise';
           g.thermal = null;
+          g.aim = null;
         } else {
-          bank = th.turn * GLIDE.bank;
-          if (d > th.r * 0.4 && (Math.sin(g.head) * dx + Math.cos(g.head) * dz) / d > 0.6) bank *= 0.4;
+          // circling in the core; drifted to its edge (a 24 m turn in a core 160 to 300 m across), it works its way
+          // back into the middle first, then circles again (3.0.1: circling where it came in, at the edge, it got
+          // little of the lift)
+          if (d > th.r * (g.centring ? 0.3 : 0.55)) {
+            g.centring = true;
+            bank = this._steer(g, th.x, th.z);
+          } else {
+            g.centring = false;
+            bank = th.turn * GLIDE.bank;
+            if (d > th.r * 0.2 && (Math.sin(g.head) * dx + Math.cos(g.head) * dz) / d > 0.6) bank *= 0.4;
+          }
         }
       } else {
         if (g.mode === 'circle') {
+          // high enough (or the thermal gone): off somewhere else in the picture
+          g.want = Math.min(g.want, p[1] - 0.15);
           g.left = g.thermal;
           g.thermal = null;
-          g.mode = 'search';
+          g.mode = 'cruise';
           g.aim = null;
         }
-        // a thermal to go to: one in reach with its top well above
+        // a thermal to climb in, when it wants height: one in reach with its top well above, and room in it (two at
+        // most, so they don't stand one over another in the picture)
         let best = null;
         let bestD = Infinity;
-        for (const th of this.thermals) {
-          if (th === g.left || th.top < p[1] + 0.1 || th.age < 30) continue;
-          const d = Math.hypot(th.x - p[0], th.z - p[2]);
-          if (d < 1.5 && d < (above / GLIDE.sink) * GLIDE.v * 0.7 && d < bestD) {
-            best = th;
-            bestD = d;
+        if (g.cycle && this.thermals.includes(g.cycle) && g.flown < 150) {
+          best = g.cycle; // the cycle it launched into, just out from the hill
+          bestD = Math.hypot(best.x - p[0], best.z - p[2]);
+        } else if (p[1] < g.want) {
+          for (const th of this.thermals) {
+            if (th === g.left || th.top < p[1] + 0.12 || th.age < 30) continue;
+            if (this.gliders.filter((o) => o !== g && o.thermal === th).length >= 2) continue;
+            const d = Math.hypot(th.x - p[0], th.z - p[2]);
+            // in reach: gliding there it arrives 40 m or more over the land under the thermal (just off the hill, the
+            // house thermal is a few hundred metres out, and it is low over the slope)
+            const over = p[1] - this._ground(th.x, th.z) - 0.04;
+            if (d < 2.5 && d < (over / GLIDE.sink) * GLIDE.v * 0.8 && d < bestD) {
+              best = th;
+              bestD = d;
+            }
           }
         }
         if (best) {
+          g.thermal = best; // on its way to it: it counts as one in it
           if (bestD < best.r * 0.8) {
+            g.cycle = null;
             g.mode = 'circle';
-            g.thermal = best;
+            g.climbTo = Math.min(best.top - 0.02, p[1] + rand(0.5, 0.9));
+            // after this climb, how low it goes before it wants another: well below where it will have got to
+            g.want = Math.min(T.y + rand(0.1, 0.35), g.climbTo - 0.2);
           }
           bank = this._steer(g, best.x, best.z);
-        } else if (this._upSlope(state) > 0.0015 && above < 0.3 && Math.hypot(p[0] - T.x, p[2] - T.z) < 1.2) {
+        } else if (this._upSlope(state) * 0.35 > GLIDE.sink && above < 0.3 && p[1] < g.want && Math.hypot(p[0] - T.x, p[2] - T.z) < 1.2) {
           // soaring the slope: up and down along it, just out from it
+          g.thermal = null;
           const ax = T.x - T.dir[1] * 0.6 * g.beat + T.dir[0] * 0.12;
           const az = T.z + T.dir[0] * 0.6 * g.beat + T.dir[1] * 0.12;
           if (Math.hypot(ax - p[0], az - p[2]) < 0.1) g.beat = -g.beat;
           bank = this._steer(g, ax, az);
         } else {
-          // looking for lift over the slopes in front of the takeoff
-          if (!g.aim || Math.hypot(g.aim[0] - p[0], g.aim[1] - p[2]) < 0.1) {
-            const across = rand(-1.2, 1.2);
-            const out = rand(0.2, 1.2);
-            g.aim = [T.x - T.dir[1] * across + T.dir[0] * out, T.z + T.dir[0] * across + T.dir[1] * out];
+          // roaming: on to somewhere else in the picture, near or far
+          g.thermal = null;
+          g.legT = (g.legT || 0) + dt;
+          if (!g.aim || Math.hypot(g.aim[0] - p[0], g.aim[1] - p[2]) < 0.12 || g.legT > 400) {
+            g.aim = this._roamPoint(g) || [L.x + (T.x - L.x) * 0.5, L.z + (T.z - L.z) * 0.5];
+            g.legT = 0;
           }
           bank = this._steer(g, g.aim[0], g.aim[1]);
         }
       }
-      // never into the hill: turn away from it, down its slope, and lift off it if it comes to that
-      if (above < GLIDE.clear && g.mode !== 'home') {
+      // never into the hill: turn away from it, down its slope (on the way home too, until the final glide over the field)
+      if (above < GLIDE.clear && !(g.mode === 'home' && g.final)) {
         const e = 0.05;
         const gx = this._ground(p[0] + e, p[2]) - this._ground(p[0] - e, p[2]);
         const gz = this._ground(p[0], p[2] + e) - this._ground(p[0], p[2] - e);
@@ -3170,7 +3406,10 @@
     _pushGlider(g, state) {
       const v = this._view;
       if (!v || g.alpha <= 0.002) return;
-      const fr = Life.gliderFrame(g, this.gliderScale > 0 ? this.gliderScale : 1);
+      // "Larger" for those far off, where a real wing is a few pixels; coming near (3.0.1: they come within a kilometre)
+      // they are drawn nearer their real size, which shows well enough there
+      const near = Math.hypot(g.pos[0], g.pos[1] - v.camY, g.pos[2]);
+      const fr = Life.gliderFrame(g, 1 + (Math.max(1, this.gliderScale || 1) - 1) * smooth(0.9, 2.2, near));
       const c = fr.top;
       const pc = this._project(c[0], c[1], c[2]);
       if (!this._inView(pc, 40)) return;

@@ -102,6 +102,19 @@ if (want('panel')) {
     await say(`T.frames(2)`);
     check((await say(`__draws`)) > stopped, 'state: live again');
 
+    // (3.0.1) every weather panel style: in the classic panel's place, wholly on the page; the bar along a screen. (Two rows
+    // are called Style, the clock's and the panel's: the panel's is the later one.)
+    for (const st of ['Neon dashboard', 'Glass card', 'Minimal', 'Bar', 'Big clock', 'Classic']) {
+      await say(`(() => { const rows = [...document.querySelectorAll('#test-panel .tp-row')].filter((n) => n.querySelector('label').textContent === 'Style').reverse(); for (const row of rows) { const i = row.querySelector('input'); for (let s = +i.min; s <= +i.max; s++) { i.value = s; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); if (row.querySelector('.tp-value').textContent === ${JSON.stringify(st)}) return true; } } throw new Error('no panel style ' + ${JSON.stringify(st)}); })()`);
+      await sleep(2200); // its next second's update fills it in (and places the bar by its height)
+      const b = await say(`(() => { const d = document.getElementById('dash'); const on = d.style.display !== 'none' ? d : document.getElementById('panel'); const r = on.getBoundingClientRect(); const s = LE.Screens.now().find((k) => r.left >= k.left - 1 && r.left < k.right); return { id: on.id, cls: on.className, l: r.left, t: r.top, w: r.width, h: r.height, W: innerWidth, H: innerHeight, sw: s ? s.width : 0 }; })()`);
+      // (this test page is small, 960 x 270 for two screens: a panel taller than it sticks out at the top, the classic one too;
+      // each keeps its corner's edges on the page)
+      const inside = b.w > 50 && b.h > 30 && b.l >= -1 && b.l + b.w <= b.W + 1 && b.t + b.h <= b.H + 1;
+      check(inside && b.id === (st === 'Classic' ? 'panel' : 'dash'), `panel style ${st}: #${b.id} "${b.cls}", ${Math.round(b.w)} x ${Math.round(b.h)} at ${Math.round(b.l)}, ${Math.round(b.t)} on ${b.W} x ${b.H}`);
+      if (st === 'Bar') check(b.h < 140 && Math.abs(b.w - (b.sw - 48)) <= 2 && b.t >= 0, `the bar: a slim strip along its screen (${Math.round(b.w)} of ${Math.round(b.sw)})`);
+    }
+
     // every other slider, end to end, then back
     await say(`(() => { for (const n of document.querySelectorAll('#test-panel .tp-row')) { const name = n.querySelector('label').textContent; if (name === 'Picture size' || name === 'Landscape' || name === 'Wallpaper state') continue; const i = n.querySelector('input'); __move(name, i.min); __move(name, i.max); } })()`);
     await say(`T.frames(3)`);

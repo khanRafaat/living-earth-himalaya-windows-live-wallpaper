@@ -218,11 +218,15 @@
 
   /**
    * Where the billboard's feet come to stand, from a column of distances below them (km, -1 sky, from the feet's row
-   * down): on the first land; and when a nearer ridge's crest lies a little below that (within `reach` rows: the land
-   * there suddenly much nearer), on that crest instead, `sink` rows down behind it, so the crest hides the feet as a
-   * hill hides what stands on it. Returns { drop (rows down), far (km) }, or null with no land under it.
+   * down): where they are, if that is land (3.0.1: wherever it is put, near or far). Put in the sky, it comes down onto
+   * the first land; and when a nearer ridge's crest lies a little below that (within `reach` rows: the land there
+   * suddenly much nearer), on that crest instead, `sink` rows down behind it, so the crest hides the feet as a hill hides
+   * what stands on it. Returns { drop (rows down), far (km) }, or null with no land under it.
    */
   function groundUnder(column, reach = 0, sink = 0) {
+    // put on land: it stands right there, on the near ridge or the far hills, as it was put (3.0.1, the user: the
+    // billboard had no "where do I want to set" it; it always slid down onto the crest below)
+    if (column.length && column[0] > 0) return { drop: 0, far: column[0] };
     let i = 0;
     while (i < column.length && !(column[i] > 0)) i++;
     if (i >= column.length) return null;

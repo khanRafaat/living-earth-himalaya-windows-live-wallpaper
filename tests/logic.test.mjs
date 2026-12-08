@@ -6924,7 +6924,7 @@ test('the neon dashboard takes the classic panel\'s place, is drawn again only w
   assert.ok(hs.includes('if (window.leSetDash && options.dash) window.leSetDash(options.dash);'));
   assert.equal(load(['config.js'], { search: '?panelstyle=neon' }).LE.config.dash.style, 'neon');
   const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', SRC), 'utf8'));
-  assert.deepEqual(lively.panelStyle.items, ['Classic panel', 'Neon weather dashboard']);
+  assert.deepEqual(lively.panelStyle.items, [...LE.Dashboard.STYLE_NAMES]);
   assert.equal(lively.dashAccent.items.length, LE.Dashboard.ACCENT_NAMES.length);
   const cs = readFileSync(new URL('../host/LivingEarthHost.cs', SRC), 'utf8');
   assert.ok(cs.includes('js.Append(", dash: ").Append(settings.Dash.Js());'));
@@ -6932,6 +6932,118 @@ test('the neon dashboard takes the classic panel\'s place, is drawn again only w
   const dashCss = css.slice(css.indexOf('.dash {'), css.indexOf('/* ---------- test panel'));
   assert.ok(!/backdrop-filter|mix-blend-mode/.test(dashCss), 'no blur or blending over the moving scene');
   assert.ok(/\.dash\.anim \.d-dot\.on \{\s*animation/.test(dashCss) && (dashCss.match(/animation:/g) || []).length === 1, 'the one animation, only with .anim');
+});
+
+test('four more weather panel styles (glass, minimal, bar, big clock) share the dashboard\'s model, every list of them agrees, and the bar runs along one screen', () => {
+  const { LE, ctx } = load(['config.js', 'services/screens.js', 'services/astronomy.js', 'services/weather.js', 'ui/overlay.js', 'ui/dashboard.js']);
+  const D = LE.Dashboard;
+  assert.deepEqual([...D.STYLES], ['classic', 'neon', 'glass', 'minimal', 'bar', 'clock']);
+  assert.equal(D.STYLE_NAMES.length, D.STYLES.length);
+  for (const st of D.STYLES) assert.equal(D.sanitize({ style: st }).style, st);
+  assert.equal(D.sanitize({ style: 'fancy' }).style, 'classic');
+  // every list in the same order: Lively's (by number), the app's, the test panel's, main.js's and the address
+  const lively = JSON.parse(readFileSync(new URL('../LivelyProperties.json', SRC), 'utf8'));
+  assert.deepEqual(lively.panelStyle.items, [...D.STYLE_NAMES]);
+  const cs0 = readFileSync(new URL('../host/LivingEarthHost.cs', SRC), 'utf8');
+  const cs = cs0.slice(cs0.indexOf('public sealed class DashLook'));
+  const arr = (name) => [...cs.match(new RegExp(`string\\[\\] ${name} = \\{([^}]*)\\}`))[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+  assert.deepEqual(arr('Styles'), [...D.STYLES]);
+  assert.deepEqual(arr('StyleNames'), [...D.STYLE_NAMES]);
+  assert.ok(cs.includes('c.Enabled = dash.Style != "classic"'), 'the look is chosen for every style but Classic');
+  const dp = readSrc('ui/debugpanel.js');
+  const stops = dp.slice(dp.indexOf("label: 'Style',"), dp.indexOf("label: 'Colour',"));
+  assert.deepEqual([...stops.matchAll(/\['[^']*', '([a-z]+)'\]/g)].map((x) => x[1]), [...D.STYLES]);
+  assert.ok(readSrc('main.js').includes('LE.Dashboard.STYLES[val]'));
+  for (const st of ['glass', 'minimal', 'bar', 'clock']) assert.equal(load(['config.js'], { search: `?panelstyle=${st}` }).LE.config.dash.style, st);
+  // one model, five looks: each with classes of its own, the place written as text
+  const now = new ctx.Date(2026, 11, 8, 14, 40);
+  const t0 = new ctx.Date(2026, 11, 8, 14, 0).getTime();
+  const hours = Array.from({ length: 8 }, (_, i) => ({ time: t0 + i * 3600e3, temp: 21 - i, code: 2, rainChance: 10, night: i >= 4 }));
+  const day = new ctx.Date(2026, 11, 8).getTime();
+  const fc = { hours, days: [0, 1, 2].map((d) => ({ time: day + d * 86400e3, code: 2, max: 24, min: 13, rainChance: 0 })) };
+  const rec = { temp: 21.6, humidity: 58, code: 2, cloud: 40, visibility: 16000, windSpeed: 13, windDir: 215 };
+  const state = { astro: { sunAltDeg: 30, times: {} } };
+  const m = D.model(now, state, rec, { locationName: 'Namche <Bazaar>', source: 'live' }, fc, { clock24h: false });
+  assert.deepEqual([...m.brief.map((b) => b.v)], ['13 km/h SW', '58%', '16 km']);
+  assert.equal(m.date, 'Tuesday 8 December');
+  assert.deepEqual([...m.days.map((d) => d.short)], ['Today', 'Wed', 'Thu']);
+  const looks = { neon: 'd-head', glass: 'g-now', minimal: 'm-temp', bar: 'b-now', clock: 'c-time' };
+  for (const [st, cls] of Object.entries(looks)) {
+    const h = D.html(m, st);
+    assert.ok(h.includes(`class="${cls}"`), `${st}: its own markup`);
+    assert.ok(h.includes('Namche &lt;Bazaar&gt;') && !h.includes('<Bazaar>'), `${st}: a place name is never read as HTML`);
+    for (const [other, oc] of Object.entries(looks)) if (other !== st) assert.ok(!h.includes(`class="${oc}"`), `${st} is not ${other}`);
+  }
+  assert.equal(D.html(m), D.html(m, 'neon'), 'the neon dashboard by default');
+  const g = D.html(m, 'glass');
+  assert.equal((g.match(/<em>/g) || []).length, 6, 'glass: six hours in columns');
+  assert.ok(g.includes('<em>Now</em>') && g.includes('Wind <b>13 km/h SW</b>') && g.includes('Visibility <b>16 km</b>'));
+  const mi = D.html(m, 'minimal');
+  assert.deepEqual([...mi.matchAll(/<span><em>([^<]+)<\/em> ([^<]+)<\/span>/g)].map((x) => x[1] + ' ' + x[2]), ['3p 20°', '5p 18°', '7p 16°', '9p 14°'], 'minimal: every other hour');
+  const b = D.html(m, 'bar');
+  assert.equal((b.match(/class="b-hi"/g) || []).length, 8 + 3, 'bar: eight hours and three days');
+  assert.ok(b.includes('b-sun') && b.includes('b-time'));
+  const c = D.html(m, 'clock');
+  assert.ok(c.indexOf('c-time') < c.indexOf('c-wx') && c.includes('class="c-line"') && (c.match(/<circle/g) || []).length === 1, 'clock: the time first, the hours as a thin line');
+  assert.ok(!D.html(D.model(now, state, null, { source: 'none' }, null, {}), 'clock').includes('c-line'), 'no forecast: no line');
+  // shown in the classic panel's place, whatever the style but Classic
+  const made = [];
+  ctx.innerWidth = 1920;
+  ctx.innerHeight = 1080;
+  ctx.devicePixelRatio = 1;
+  ctx.document.createElement = () => {
+    const el = { style: { setProperty() {} }, setAttribute() {}, classList: { toggle() {} } };
+    el.getBoundingClientRect = () => ({ left: parseFloat(el.style.left) || 0, top: parseFloat(el.style.top) || 0, width: parseFloat(el.style.width) || 380, height: 90 });
+    made.push(el);
+    return el;
+  };
+  const cfg = LE.config;
+  cfg.ui.showPanel = true;
+  cfg.render.taskbarPx = 48;
+  const panel = { style: {}, querySelectorAll: () => [] };
+  const overlay = new LE.Overlay(panel, cfg);
+  const dash = new D({ appendChild() {} }, cfg);
+  overlay.onApply = () => dash.apply();
+  for (const st of ['glass', 'minimal', 'bar', 'clock']) {
+    dash.set({ style: st });
+    overlay.apply();
+    assert.ok(dash.shown() && !overlay.shown() && panel.style.display === 'none', `${st}: in the panel's place`);
+    assert.ok(dash.el.className.startsWith(`dash ${st} `), `${st}: its class`);
+  }
+  // the bar: along the bottom of the screen of its corner, above the taskbar, as wide as the screen less a margin
+  dash.set({ style: 'bar' });
+  cfg.ui.panelPosition = 'right-bottom';
+  dash.apply();
+  assert.deepEqual([dash.el.style.left, dash.el.style.width, dash.el.style.top], ['24px', '1872px', `${1080 - 68 - 90}px`]);
+  cfg.ui.panelPosition = 'left-top';
+  dash.apply();
+  assert.equal(dash.el.style.top, '20px', 'at the top');
+  cfg.ui.panelSize = 'large';
+  dash.apply();
+  assert.equal(dash.el.style.width, `${Math.round(1872 / 1.3)}px`, 'grown from its left: as wide as the screen once grown');
+  cfg.ui.panelSize = 'medium';
+  // two screens side by side: the right corner's bar on the right screen only
+  ctx.innerWidth = 3840;
+  dash.apply();
+  cfg.ui.panelPosition = 'right-bottom';
+  dash.apply();
+  assert.deepEqual([dash.el.style.left, dash.el.style.width], ['1944px', '1872px'], 'the right-hand screen');
+  // moved by hand: on the screen it was put on, at that height, kept on it
+  dash.set({ x: 0.1, y: 0.5 });
+  assert.deepEqual([dash.el.style.left, dash.el.style.top], ['24px', '540px']);
+  dash.set({ x: 0.1, y: 0.99 });
+  assert.equal(dash.el.style.top, `${1080 - 90}px`, 'kept on the screen');
+  assert.ok(!dash.el.className.includes('narrow'), 'wide enough for the days');
+  ctx.innerWidth = 1000;
+  dash.set({ x: null, y: null });
+  assert.ok(dash.el.className.includes('narrow') && !dash.el.className.includes('tiny'), 'a narrow screen: no days');
+  // another style after the bar: its own width again
+  dash.set({ style: 'glass' });
+  assert.equal(dash.el.style.width, '');
+  // the CSS: no blur or blending for them either, and the bar's narrow forms
+  const css = readSrc('styles/main.css');
+  for (const st of ['glass', 'minimal', 'bar', 'clock']) assert.ok(css.includes(`.dash.${st} {`), `${st}: its CSS`);
+  assert.ok(css.includes('.dash.bar.narrow .b-days') && css.includes('.dash.bar.tiny .b-sun'));
 });
 
 test('the moon keeps out from under each of several places: the panel and the clock in the sky', () => {
@@ -7322,6 +7434,8 @@ test('the neon billboard stands on the land: on a nearer ridge\'s crest just bel
   assert.deepEqual(plain(C.groundUnder(col, 6, 1)), { drop: 6, far: 2.0 }, 'on the crest, a row down behind it');
   assert.deepEqual(plain(C.groundUnder(col, 2, 1)), { drop: 2, far: 9 }, 'too far below: on the land under its feet');
   assert.deepEqual(plain(C.groundUnder([5, 4.9, 4.8, 4.7], 3, 1)), { drop: 0, far: 5 }, 'a slope facing you: where it is');
+  // (3.0.1) put on land, it stands right there, though a nearer crest lies just below: it goes where it is put
+  assert.deepEqual(plain(C.groundUnder([9, 9, 8.9, 2.1, 2.0], 6, 1)), { drop: 0, far: 9 }, 'on the far mountain, where it was put');
   assert.equal(C.groundUnder([-1, -1, -1]), null, 'all sky: nothing to stand on');
   // what of it shows: open sky and land further off than it; nearer land hides it
   const a = C.depthAlpha(Float32Array.from([-1, 1, 2, 3]), 4, 1, 2);
@@ -7359,7 +7473,8 @@ test('the neon billboard settles onto the crest under it, and nearer land hides 
   };
   // the land: open sky above row 300, a far mountain (9 km) from 300, and a forest ridge 2 km off whose face comes
   // nearer from its crest at row 420 down, except columns 0-99, where a nearer hill (0.9 km) rises from row 330
-  const depthAt = (x, y) => (x < 100 && y >= 330 ? 0.9 : y >= 420 ? 2 - (y - 420) * 0.01 : y >= 300 ? 9 : -1);
+  // (the far mountain only from column 250 on: put at the left in the sky, it comes down onto the ridge's crest)
+  const depthAt = (x, y) => (x < 100 && y >= 330 ? 0.9 : y >= 420 ? 2 - (y - 420) * 0.01 : y >= 300 && x >= 250 ? 9 : -1);
   const renderer = {
     status: 'running',
     w: 1000,
@@ -7377,7 +7492,7 @@ test('the neon billboard settles onto the crest under it, and nearer land hides 
   clock.set({ on: true, style: 'billboard', size: 40, x: 0.05, y: 0.42 });
   const B = clock.box;
   const footY = B.top + B.foot[1];
-  assert.ok(footY > 420 && footY < 430, `its feet just behind the ridge's crest, at ${footY}`);
+  assert.ok(footY > 419 && footY < 430, `its feet on the ridge's crest, at ${footY}`);
   assert.ok(close(B.far, 2, 0.1), `as far off as the crest: ${B.far}`);
   assert.ok(B.top > B.top0, 'it came down to it');
   // the masks: the nearer hill at the left and the ridge's face hide it; the far mountain behind does not
@@ -7394,6 +7509,13 @@ test('the neon billboard settles onto the crest under it, and nearer land hides 
   assert.equal(gAt(150, 350), 0, 'not on the far mountain');
   assert.equal(clock.canvas.style.transform, `translate(${B.left}px, ${B.top}px)`);
   assert.deepEqual(plain(clock.rect()), { left: B.left, top: B.top, width: B.w, height: B.h });
+  // (3.0.1) put with its feet on the far mountain, it stands there, 9 km off, not on the ridge below: up or down, and
+  // dragging it, put it on the near ridge or the far hills
+  clock.set({ on: true, style: 'billboard', size: 40, x: 0.35, y: 0.42 });
+  const F = clock.box;
+  assert.ok(F.left + F.foot[0] >= 250 && F.top0 + F.foot[1] > 300 && F.top0 + F.foot[1] < 420, 'its feet on the far mountain');
+  assert.equal(F.top, F.top0, 'it stays where it was put');
+  assert.ok(close(F.far, 9, 0.1), `as far off as the mountain: ${F.far}`);
   // a foggy, wet night (3.0.0): a halo round it, and its face given back by the wet ground below its feet, smeared,
   // upside down; drawn once, and again only as the weather changes
   const calls = (cv) => cv.getContext().calls;
@@ -7462,14 +7584,12 @@ function flyingValley() {
   };
   const open = (x, y) => !!hit(x, y) && Math.abs(hit(x, y).p[0]) < 2;
   const grass = (x, y) => open(x, y) && ((hit(x, y).p[2] >= 3.02 && hit(x, y).p[2] <= 3.38) || hit(x, y).p[2] < 2);
-  // the land's height on a grid, as Renderer._groundGrid reads it, round the middle of the slope
-  const N = 40;
-  const step = 0.15;
-  const x0 = -((N - 1) * step) / 2;
-  const z0 = 3.4 - ((N - 1) * step) / 2;
+  // the land's height on a grid, as Renderer._planFlyingSite reads it and hands it on (3.0.1): the whole view to 4.8 km
+  const nx = 193;
+  const nz = 97;
   const h = [];
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) h.push(g(z0 + j * step));
-  return { g, v, dist, normal, open, grass, grid: { x0, z0, step, n: N, h } };
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h.push(g(j * 0.05));
+  return { g, v, dist, normal, open, grass, grid: { x0: -4.8, z0: 0, step: 0.05, nx, nz, h } };
 }
 
 /** Life with a flying site on that valley: takeoff on the slope 4.2 km out, the field on the bench. */
@@ -7535,20 +7655,34 @@ test('paragliders take off from a slope facing the viewer with air below it, and
   assert.equal(R.planFlyingSite(heightAt, V.v, 3.9, null, [[0, 0.9, 1, 1]]), null, 'not off the screens, nor at their bottom');
   const two = R.planFlyingSite(heightAt, V.v, 3.9, null, [[0, 0, 0.5, 1], [0.5, 0.5, 1, 1]]);
   assert.ok(two && two.takeoff.x < 0, 'on the screen where it shows');
-  // a field the eye does not see still serves (the valley under a near slope lies below the picture, as it would): they
-  // glide down out of sight to land; one in sight is preferred
+  assert.equal(L.top, false, 'a field, not the takeoff');
+  // (3.0.1, the user: "when paraglider takeoff from mountain it should land on ground") a field counts only where the eye
+  // sees them land: the valley floor under a near slope lies below the picture, and there they would land out of sight.
+  // With only that, they land back on the takeoff's meadow, which is seen
   const noField = (x, z) => (z >= 3 && z < 3.4 ? 1.95 + 0.45 * (z - 3) : V.g(z));
   const s2 = R.planFlyingSite(noField, V.v, 3.9, null, null);
-  assert.ok(s2 && s2.landing, 'a field');
-  near(s2.landing.y, 1.4, 1e-9, 'on the valley floor');
-  assert.ok(row(s2.landing) < 0, 'below the picture');
-  // and with no level ground anywhere, a takeoff without a field: they fly off down the valley
+  assert.ok(s2 && s2.landing.top, 'back on the takeoff');
+  assert.ok(Math.hypot(s2.landing.x - s2.takeoff.x, s2.landing.z - s2.takeoff.z) < 0.05 && row(s2.landing) > 0.1 * V.v.h - 1, 'on its meadow, in the picture (as the takeoff, a tenth up)');
+  // a field seen on one side and only the floor below the picture on the other: the takeoff on the side whose field is seen
+  const half = R.planFlyingSite((x, z) => (x < 0 ? noField(x, z) : V.g(z)), V.v, 3.9, null, null);
+  assert.ok(half.takeoff.x >= 0 && !half.landing.top && half.landing.y === 1.95, `the field on the bench: ${JSON.stringify(half.landing)}`);
+  // a field must be level all round, not a ledge 75 m wide in a slope
+  const ledge = (x, z) => (z >= 3.15 && z < 3.2 ? 1.95 : noField(x, z));
+  assert.ok(R.planFlyingSite(ledge, V.v, 3.9, null, null).landing.top, 'a narrow ledge is no field');
+  // from a high viewpoint the valley floors are hidden and the flat ground in view is a plateau about the takeoff's
+  // height (the user's land): a level field up there, near the takeoff, which they land in after climbing
+  const plateau = (x, z) => (z >= 4.3 ? noField(x, 4.3) : noField(x, z));
+  const s4 = R.planFlyingSite(plateau, V.v, 3.9, null, null);
+  assert.ok(s4 && !s4.landing.top, 'a field: ' + JSON.stringify(s4.landing));
+  near(s4.landing.y, noField(0, 4.3), 1e-6, 'on the plateau');
+  assert.ok(s4.landing.y - s4.takeoff.y <= 0.05 && Math.hypot(s4.landing.x - s4.takeoff.x, s4.landing.z - s4.takeoff.z) <= 1.5, 'near the takeoff, no more than 50 m above it');
+  // and with no level ground anywhere, back on the takeoff
   const s3 = R.planFlyingSite((x, z) => 1.2 + 0.3 * z, V.v, 3.9, null, null);
-  assert.ok(s3 && s3.landing === null, 'a takeoff without a field');
+  assert.ok(s3 && s3.landing.top, 'no field anywhere: the meadow');
   // planned before each bake, which clears a meadow round the takeoff and the field in the forest, as the road is cut
   const src = readSrc('engine/renderer.js');
   assert.ok(src.includes('this._layRoad();\n      this._findPeaks();\n      this._planFlyingSite();'));
-  assert.ok(src.includes('this.flyingSite.ground = this._groundGrid(this.flyingSite)') && src.includes('this._flyUniforms(p);'));
+  assert.ok(src.includes('this.flyingSite.ground = { x0, z0, step, nx, nz, h };') && src.includes('this.flyingSite.rects = rects;') && src.includes('this._flyUniforms(p);'), 'the land they roam over is all of it planned on');
   assert.ok(src.includes('if (this.life) this.life.setFlyingSite(this.flyingSite);') && readSrc('main.js').includes('life.setFlyingSite(renderer.flyingSite);'));
   assert.ok(src.includes('const g0 = new Float32Array(w * rows * 4);'), 'the waterfall and the meadows are read as before');
   const chunks = readSrc('engine/shaders/chunks.js');
@@ -7632,19 +7766,25 @@ test('a paraglider lays out its wing, pulls it up, runs down the slope and flies
   assert.equal(L.flyable(st(12, { gusts: 35 })), 0, 'gusty');
 });
 
-test('paragliders circle up in thermals together, glide on, keep clear of the land, and come down to land in the field', () => {
+test('paragliders roam the picture near and far, climb in thermals two at most, keep clear of the land, and every one lands in the same field in sight', () => {
+  // (3.0.1, the user: "glider circling around same position looks like hanging from rope; it should be dynamic, jumping
+  // from mountain, roam around random area like bird, come close and distance, then land in to same position", "when
+  // paraglider takeoff from mountain it should land on ground", "on ground parachute should vanish slowly")
   const h = flyingLife(12, {}, 7);
   const { life, state, T, L } = h;
   life._glidersSeeded = true;
   life._nextGlider = 1e9;
-  // circling: the turn its bank gives, at a paraglider's speed, and climbing in the thermal
+  // the test panel's thermal: two circling in it, and a third leaving it to roam (no more than two in one)
   life.summon('thermal');
-  assert.equal(life.gliders.length, 3, 'three in it');
+  assert.equal(life.gliders.length, 3);
   const th = life.thermals[life.thermals.length - 1];
+  const inIt = life.gliders.filter((g) => g.mode === 'circle' && g.thermal === th);
+  assert.equal(inIt.length, 2, 'two in it');
+  assert.ok(inIt.every((g) => Math.sign(g.bank) === th.turn), 'turning the same way');
+  assert.ok(life.gliders.some((g) => g.mode === 'cruise' && g.aim), 'one off somewhere else');
   th.climb = 0.0025;
   th.top = T.y + 1;
-  assert.ok(life.gliders.every((g) => Math.sign(g.bank) === th.turn), 'all turning the same way');
-  const g = life.gliders[0];
+  const g = inIt[0];
   const y0 = g.pos[1];
   const head0 = g.head;
   for (let k = 0; k < 140; k++) life._stepGliders(0.1, state);
@@ -7652,13 +7792,15 @@ test('paragliders circle up in thermals together, glide on, keep clear of the la
   near(Math.abs(rate), (9.81 * Math.tan((25 * Math.PI) / 180)) / 10.5, 0.08, 'a full turn in about 14 s');
   assert.ok(g.pos[1] > y0 + 0.008, 'climbing: ' + ((g.pos[1] - y0) * 1000).toFixed(0) + ' m in 14 s');
   assert.ok(Math.hypot(g.pos[0] - th.x, g.pos[2] - th.z) < th.r, 'in the core');
+  assert.ok(g.climbTo > y0 + 0.4 && g.climbTo <= th.top, 'climbing a good way up it, then off');
   // with no lift it comes down at the glider's own sink, about 9.5 to 1
   const glide = flyingLife(12, {}, 7);
   const q = glide.life._gliderInThermal(glide.life._newThermal(glide.state, true), 0.6);
-  Object.assign(q, { mode: 'search', thermal: null, bank: 0, aim: [q.pos[0], q.pos[2] - 5], head: Math.PI });
+  Object.assign(q, { mode: 'cruise', thermal: null, bank: 0, aim: [q.pos[0], q.pos[2] - 5], head: Math.PI, want: 0 });
   glide.life.gliders = [q];
   glide.life.thermals = [];
   glide.life._nextThermal = 1e9;
+  glide.state.astro.sunAltDeg = 15; // (the sun too low to work the slopes: no thermal at all, not even the house one)
   glide.life._nextGlider = 1e9;
   glide.life._glidersSeeded = true;
   const a = [...q.pos];
@@ -7666,41 +7808,85 @@ test('paragliders circle up in thermals together, glide on, keep clear of the la
   const run = Math.hypot(q.pos[0] - a[0], q.pos[2] - a[2]);
   near(run / (a[1] - q.pos[1]), 9.5, 0.3, 'its glide');
 
-  // a whole afternoon: launches, flights of 10 to 40 minutes, landings in the field, nobody in the hill
-  const day = flyingLife(11, {}, 11);
-  day.state.astro.sunAltDeg = 60;
-  day.life._glidersSeeded = true;
-  const flights = new Map();
-  let most = 0;
-  let lowest = Infinity;
-  for (let k = 0; k < 4 * 3600; k++) {
-    day.state.now = new Date(2026, 4, 15, 11, 0, k);
-    day.life._stepGliders(1, day.state);
-    most = Math.max(most, day.life.gliders.filter((x) => x.stage === 'fly').length);
-    for (const x of day.life.gliders) {
-      if (!flights.has(x)) flights.set(x, { landed: null, flew: 0 });
-      const f = flights.get(x);
-      if (x.stage === 'fly') {
-        f.flew++;
-        lowest = Math.min(lowest, x.pos[1] - day.life._ground(x.pos[0], x.pos[2]));
+  // whole afternoons: launches; flights that roam the picture across and near and far; landings, every one in the field
+  // and on the ground; none gone in the air; and after landing the wing fades slowly away
+  const view = h.view;
+  let roamed = 0;
+  let nearest = Infinity;
+  let widest = 0;
+  let circling = 0;
+  let flying = 0;
+  const landings = [];
+  for (const seed of [11, 5]) {
+    const day = flyingLife(11, {}, seed);
+    day.state.astro.sunAltDeg = 60;
+    day.state.windVel = [0, 0, 0.002];
+    day.life._glidersSeeded = true;
+    const flights = new Map();
+    let most = 0;
+    let lowest = Infinity;
+    let crowd = 0;
+    for (let k = 0; k < 5 * 3600; k++) {
+      day.state.now = new Date(2026, 4, 15, 11, 0, k);
+      const before = [...day.life.gliders];
+      day.life._stepGliders(1, day.state);
+      for (const x of before) if (!day.life.gliders.includes(x)) assert.ok(flights.get(x) && flights.get(x).landed, 'gone only after landing, never in the air');
+      most = Math.max(most, day.life.gliders.filter((x) => x.stage === 'fly').length);
+      const per = new Map();
+      for (const x of day.life.gliders) {
+        if (!flights.has(x)) flights.set(x, { landed: null, flew: 0, circ: 0, minR: Infinity, minA: Infinity, maxA: -Infinity, after: [] });
+        const f = flights.get(x);
+        if (x.stage === 'fly') {
+          f.flew++;
+          if (x.mode === 'circle') {
+            f.circ++;
+            per.set(x.thermal, (per.get(x.thermal) || 0) + 1);
+          }
+          lowest = Math.min(lowest, x.pos[1] - day.life._ground(x.pos[0], x.pos[2]));
+          f.minR = Math.min(f.minR, Math.hypot(x.pos[0], x.pos[1] - 2.8, x.pos[2]));
+          const az = Math.atan2(x.pos[0], x.pos[2]);
+          f.minA = Math.min(f.minA, az);
+          f.maxA = Math.max(f.maxA, az);
+        }
+        if (x.stage === 'landed' && !f.landed) f.landed = [...x.pos];
+        if (f.landed) f.after.push(x.alpha);
       }
-      if (x.stage === 'landed' && !f.landed) f.landed = [...x.pos];
+      for (const c of per.values()) crowd = Math.max(crowd, c);
     }
+    assert.ok(most >= 2 && most <= 6, most + ' in the air at once at most');
+    assert.ok(crowd <= 2, `never more than two circling in one thermal: ${crowd}`);
+    assert.ok(lowest > -0.002, 'never into the land: ' + (lowest * 1000).toFixed(0) + ' m');
+    for (const f of flights.values()) {
+      if (!f.landed) continue;
+      landings.push(f);
+      if (f.flew > 600) {
+        roamed++;
+        circling += f.circ;
+        flying += f.flew;
+        nearest = Math.min(nearest, f.minR);
+        widest = Math.max(widest, (f.maxA - f.minA) / view.hfov);
+      }
+    }
+    // when the day ends they are all down, and the last are packed away
+    for (let k = 0; k < 3 * 3600; k++) {
+      day.state.now = new Date(2026, 4, 15, 16, 0, k);
+      day.life._stepGliders(1, day.state);
+    }
+    assert.equal(day.life.gliders.length, 0, 'none left at 19:00');
   }
-  assert.ok(most >= 2 && most <= 6, most + ' in the air at once at most');
-  const landed = [...flights.values()].filter((f) => f.landed);
-  assert.ok(landed.length >= 5, landed.length + ' landed of ' + flights.size);
-  const inField = landed.filter((f) => Math.hypot(f.landed[0] - L.x, f.landed[2] - L.z) < 0.15 && Math.abs(f.landed[1] - L.y) < 0.01);
-  assert.ok(inField.length >= landed.length * 0.7, `${inField.length} of ${landed.length} in the field`);
-  const long = landed.map((f) => f.flew / 60);
-  assert.ok(long.every((m) => m > 2 && m < 50) && Math.max(...long) > 10, 'flights of ' + long.map((m) => m.toFixed(0)).join(', ') + ' min');
-  assert.ok(lowest > -0.002, 'never into the land: ' + (lowest * 1000).toFixed(0) + ' m');
-  // when the day ends they are all down, and the last are packed away
-  for (let k = 0; k < 3 * 3600; k++) {
-    day.state.now = new Date(2026, 4, 15, 15, 0, k);
-    day.life._stepGliders(1, day.state);
+  assert.ok(landings.length >= 20, landings.length + ' landed');
+  const miss = landings.map((f) => Math.hypot(f.landed[0] - L.x, f.landed[2] - L.z));
+  assert.ok(miss.every((m) => m < 0.1), 'every one landed in the field, within 100 m of its spot: the worst ' + (Math.max(...miss) * 1000).toFixed(0) + ' m');
+  assert.ok(landings.every((f) => Math.abs(f.landed[1] - L.y) < 0.01), 'on the ground there: ' + landings.map((f) => ((f.landed[1] - L.y) * 1000).toFixed(0) + '@' + f.landed.map((v) => v.toFixed(3)).join('/')).filter((t) => Math.abs(parseFloat(t)) >= 10).join(' '));
+  assert.ok(roamed >= 10, roamed + ' flights of 10 minutes or more');
+  assert.ok(circling / flying < 0.55, `circling ${Math.round((100 * circling) / flying)}% of the time, roaming the rest`);
+  assert.ok(widest >= 0.3, `across ${Math.round(widest * 100)}% of the picture`);
+  assert.ok(nearest < 2.2, `as near as ${nearest.toFixed(2)} km (the takeoff 4.2 km off)`);
+  // on the ground: whole for a while, then fading slowly away (over 10 s or more), and gone within a minute
+  for (const f of landings.slice(0, 6)) {
+    const fade = f.after.filter((al) => al > 0.02 && al < 0.98).length;
+    assert.ok(f.after.length <= 60 && fade >= 10 && f.after[0] > 0.98, `on the ground ${f.after.length} s, fading over ${fade} s`);
   }
-  assert.equal(day.life.gliders.length, 0, 'none left at 18:00');
 
   // the wind up the slope holds them up on its face, with no thermals
   const ridge = flyingLife(12, { windSpeed: 15 }, 7);
@@ -7711,16 +7897,69 @@ test('paragliders circle up in thermals together, glide on, keep clear of the la
   ridge.state.windVel = [0, 0, -0.004];
   assert.equal(ridge.life._lift(T.x, T.y + 0.05, T.z - 0.1, ridge.state), 0, 'nor with the wind from behind');
 
-  // no field in view: they fly off down the valley and out of sight
-  const away = flyingLife(12, {}, 4);
-  away.life.flyingSite.landing = null;
-  const z = away.life._gliderInThermal(away.life._newThermal(away.state, true), 0.3);
+  // no field in view (landing.top, or none given): it comes back and lands on the takeoff's meadow, on the ground
+  const back = flyingLife(12, {}, 4);
+  back.life.flyingSite.landing = null;
+  const z = back.life._gliderInThermal(back.life._newThermal(back.state, true), 0.3);
   Object.assign(z, { mode: 'home', thermal: null, bank: 0, alpha: 1 });
-  away.life.gliders = [z];
-  away.life._glidersSeeded = true;
-  away.life._nextGlider = 1e9;
-  for (let k = 0; k < 1200 && away.life.gliders.length; k++) away.life._stepGliders(1, away.state);
-  assert.equal(away.life.gliders.length, 0, 'gone');
+  back.life.gliders = [z];
+  back.life._glidersSeeded = true;
+  back.life._nextGlider = 1e9;
+  let down = null;
+  for (let k = 0; k < 1800 && back.life.gliders.length; k++) {
+    back.life._stepGliders(1, back.state);
+    if (z.stage === 'landed' && !down) down = [...z.pos];
+  }
+  assert.ok(down, 'it landed');
+  const spot = back.life._landing();
+  assert.ok(spot.top && Math.hypot(down[0] - spot.x, down[2] - spot.z) < 0.1, 'on the meadow: ' + (Math.hypot(down[0] - spot.x, down[2] - spot.z) * 1000).toFixed(0) + ' m from its spot');
+  assert.ok(Math.abs(down[1] - back.life._ground(down[0], down[2])) < 0.01, 'on the ground');
+});
+
+test('where the only flat ground in view is the plateau by the takeoff, they launch into a thermal, climb first, and land up there, on the ground', () => {
+  // (3.0.1: the user's land, seen from high up: every valley floor hidden under the nearer slopes, the flat ground in
+  // view the plateau round the takeoff, about its height)
+  const V = flyingValley();
+  const noField = (z) => (z >= 3 && z < 3.4 ? 1.95 + 0.45 * (z - 3) : V.g(z));
+  const ground = (z) => noField(Math.min(z, 4.3));
+  const R = load(RENDER_FILES).LE.Renderer;
+  const site = R.planFlyingSite((x, z) => ground(z), V.v, 3.9, null, null);
+  assert.ok(site && !site.landing.top && site.landing.y - site.takeoff.y <= 0.05, 'a field on the plateau: ' + JSON.stringify(site.landing));
+  const h = [];
+  for (let j = 0; j < 97; j++) for (let i = 0; i < 193; i++) h.push(ground(j * 0.05));
+  let flights = 0;
+  const landings = [];
+  for (const seed of [11, 23]) {
+    const day = flyingLife(11, {}, seed);
+    day.state.astro.sunAltDeg = 60;
+    day.state.windVel = [0, 0, 0.002];
+    day.life.setFlyingSite({ takeoff: site.takeoff, landing: site.landing, ground: { x0: -4.8, z0: 0, step: 0.05, nx: 193, nz: 97, h } });
+    day.life._glidersSeeded = true;
+    const seen = new Map();
+    for (let k = 0; k < 5 * 3600; k++) {
+      day.state.now = new Date(2026, 4, 15, 11, 0, k);
+      const before = [...day.life.gliders];
+      day.life._stepGliders(1, day.state);
+      for (const x of before) if (!day.life.gliders.includes(x)) assert.ok(seen.get(x), 'gone only after landing, never in the air');
+      for (const x of day.life.gliders) {
+        if (x.stage === 'run' && !seen.has(x)) {
+          seen.set(x, null);
+          flights++;
+          // it launched into a cycle: a thermal by the takeoff with room in it
+          assert.ok(x.cycle && Math.hypot(x.cycle.x - site.takeoff.x, x.cycle.z - site.takeoff.z) < 0.6, 'launched into a thermal');
+        }
+        if (x.stage === 'landed' && !seen.get(x)) {
+          seen.set(x, [...x.pos]);
+          landings.push({ at: [...x.pos], ground: day.life._ground(x.pos[0], x.pos[2]) });
+        }
+      }
+    }
+  }
+  const L = site.landing;
+  const inField = landings.filter((f) => Math.hypot(f.at[0] - L.x, f.at[2] - L.z) < 0.1);
+  assert.ok(flights >= 20 && landings.length >= flights - 12, `${landings.length} landed of ${flights}`);
+  assert.ok(inField.length >= 0.8 * landings.length, `${inField.length} of ${landings.length} in the field up there`);
+  assert.ok(landings.every((f) => Math.abs(f.at[1] - f.ground) < 0.01), 'every one on the ground');
 });
 
 test('a paraglider is drawn as a lit 3D wing over its pilot, kept up while the picture holds, and can be switched off', () => {
@@ -7818,7 +8057,8 @@ test('paragliders are drawn about twice life size unless real size is chosen, gr
   const { life, state, T } = h;
   life._glidersSeeded = true;
   life._nextGlider = 1e9;
-  const g = Object.assign(life._newGlider(), { alpha: 1, stage: 'fly', inflate: 1, pos: [T.x, 2.6, 1.2], head: 0.7, bank: 0.3 });
+  // 3 km off: "Larger" is twice life size there (near, it fades towards real size: below)
+  const g = Object.assign(life._newGlider(), { alpha: 1, stage: 'fly', inflate: 1, pos: [T.x, 2.6, 3], head: 0.7, bank: 0.3 });
   life.gliders = [g];
   const drawn = (scale) => {
     life.gliderScale = scale;
@@ -7827,6 +8067,18 @@ test('paragliders are drawn about twice life size unless real size is chosen, gr
   };
   const real = drawn(1);
   const large = drawn(2);
+  // (3.0.1) coming near, as they now do, a real wing shows well enough: drawn nearer its real size, not twice it
+  const sizeAt = (z) => {
+    g.pos = [T.x, 2.6, z];
+    const r1 = drawn(1)[8];
+    const r2 = drawn(2)[8];
+    g.pos = [T.x, 2.6, 3];
+    return r2 / r1;
+  };
+  near(sizeAt(0.8), 1, 0.05, 'under a kilometre off: about its real size');
+  assert.ok(sizeAt(1.5) > 1.2 && sizeAt(1.5) < 1.8, 'part way, part larger: ' + sizeAt(1.5).toFixed(2));
+  near(sizeAt(2.6), 2, 0.1, 'far off: twice');
+  assert.ok(readSrc('engine/life.js').includes('1 + (Math.max(1, this.gliderScale || 1) - 1) * smooth(0.9, 2.2, near)'));
   // the wing's axes on the screen (px a metre) and its box, twice as large (its top is a little higher, so seen from a
   // little lower: within a few per cent)
   for (let i = 8; i < 14; i += 2) {
@@ -7834,7 +8086,7 @@ test('paragliders are drawn about twice life size unless real size is chosen, gr
     near(large[i], real[i] * 2, len * 0.1 + 1e-6, 'axis ' + i);
     near(large[i + 1], real[i + 1] * 2, len * 0.1 + 1e-6, 'axis ' + (i + 1));
   }
-  assert.ok(large[2] > real[2] * 1.7 && large[3] > real[3] * 1.7, `its box ${real[2].toFixed(1)} x ${real[3].toFixed(1)} → ${large[2].toFixed(1)} x ${large[3].toFixed(1)}`);
+  assert.ok(large[2] - 3 > (real[2] - 3) * 1.7 && large[3] - 3 > (real[3] - 3) * 1.7, `its box (less its 3 px of room) ${real[2].toFixed(1)} x ${real[3].toFixed(1)} → ${large[2].toFixed(1)} x ${large[3].toFixed(1)}`);
   // the pilot, a line's length under the wing's top (the shader: -7.4 m along up), is where he really is
   const p = life._project(g.pos[0], g.pos[1], g.pos[2]);
   // (the axes are measured over 10 m from the top, the projection is by angle: a tenth of the line is room enough; grown
@@ -7940,6 +8192,35 @@ test('everything the Windows app can set can be set in the test panel (?debug=1)
   const missing = keys.filter((k) => !APP_ONLY[k] && !inPanel(k));
   assert.deepEqual(missing, [], 'each of the app\'s settings has its row in the test panel');
   for (const k of Object.keys(APP_ONLY)) assert.ok(keys.includes(k), `${k} is still the app's`);
+});
+
+test('the clock in the sky and the billboard go on a screen and a spot of your choice, in the app and the test panel alike', () => {
+  // (3.0.1, the user: "neon bill board and sky clock dont have option to where do i wannt to set and postion customization")
+  const { LE } = load(['ui/debugpanel.js']);
+  const W = LE.DebugPanel.Where;
+  assert.deepEqual([...W.names(2)].slice(0, 3), ['Left screen, top left', 'Left screen, top middle', 'Left screen, top right']);
+  assert.equal(W.names(2)[11], 'Right screen, middle right');
+  assert.deepEqual([...W.names(1)], ['Top left', 'Top middle', 'Top right', 'Middle left', 'Middle', 'Middle right'], 'one screen: only the spots');
+  // the right screen's top right: flush with its right edge, near its top; its middle: centred on it
+  const right = { left: 1920, top: 0, width: 1920, height: 1080 };
+  const box = [400, 200];
+  const tr = W.place(right, box, 2, 3840, 1080);
+  assert.ok(tr.x * 3840 + box[0] <= 3840 + 1 && tr.x * 3840 > 3840 - box[0] - 0.05 * 1920 && tr.y * 1080 < 0.1 * 1080, `top right: ${JSON.stringify(tr)}`);
+  const mid = W.place(right, box, 4, 3840, 1080);
+  near(mid.x * 3840 + box[0] / 2, 1920 + 960, 1, 'the middle, across');
+  // a portrait screen beside it: its spots on it
+  const tall = W.place({ left: 1920, top: 0, width: 1080, height: 1920 }, box, 3, 3000, 1920);
+  assert.ok(tall.x * 3000 >= 1920 && tall.y * 1920 > 0.3 * 1920, `on the portrait screen: ${JSON.stringify(tall)}`);
+  // the same spots and names as the app's list (LivingEarthHost.cs ClockPlaces), and its sliders across the screen it is on
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  assert.ok(host.includes('SpotX = { 0.03, 0.5, 0.97, 0.03, 0.5, 0.97 }') && host.includes('SpotY = { 0.06, 0.06, 0.06, 0.42, 0.42, 0.42 }'));
+  assert.ok(W.SPOTS.map((q) => q[1]).join() === '0.03,0.5,0.97,0.03,0.5,0.97' && W.SPOTS.map((q) => q[2]).join() === '0.06,0.06,0.06,0.42,0.42,0.42');
+  assert.ok(host.includes('public static readonly string[] Spots = { "Top left", "Top middle", "Top right", "Middle left", "Middle", "Middle right" };'));
+  assert.ok(host.includes('return i == 0 ? "Left screen" : "Right screen";'));
+  assert.ok(host.includes('var whereLabel = RowLabel(page, "Where", y,') && host.includes('ClockPlaces.Across(screenOf(), box(), clock.X)') && host.includes('ClockPlaces.Down(screenOf(), box(), clock.Y)'));
+  // and "Move them on the desktop..." in the main window
+  assert.ok(host.includes('arrangeButton = MakeButton(into, "Move them on the desktop...",') && host.includes('setup.ArrangeClicked += delegate { Arrange(); };'));
+  assert.ok(readSrc('ui/debugpanel.js').includes('const where = Where.rows(now);'), 'the test panel has the Where row');
 });
 
 test('the neon billboard\'s colour can be changed: each of its six or any colour, from the app, the test panel and the address, and it is drawn in it at once', () => {

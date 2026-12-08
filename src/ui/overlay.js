@@ -37,9 +37,9 @@
       this.apply();
     }
 
-    /** Whether it is the panel on screen: the neon dashboard (dashboard.js) takes its place when chosen. */
+    /** Whether it is the panel on screen: any other style (dashboard.js) takes its place when chosen. */
     shown() {
-      return !!this.cfg.ui.showPanel && !(this.cfg.dash && this.cfg.dash.style === 'neon');
+      return !!this.cfg.ui.showPanel && !(this.cfg.dash && this.cfg.dash.style && this.cfg.dash.style !== 'classic');
     }
 
     apply() {

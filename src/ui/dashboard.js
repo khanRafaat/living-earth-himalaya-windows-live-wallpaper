@@ -4,7 +4,9 @@
  * wind with an arrow and the rest in tiles, the next eight hours as a glowing temperature line with their weather and
  * chance of rain, three days ahead, and the sun and the moon.
  *
- * It is one of the panel's styles: Classic (overlay.js) or Neon. Kept light, as it lies over the moving scene:
+ * It is one of the panel's styles: Classic (overlay.js), Neon, and from 3.0.1 four more drawn from the same model: Glass
+ * (a soft frosted card), Minimal (no box, the words over the scene), Bar (a slim strip along the top or bottom of a
+ * screen) and Clock (a big clock card with the weather under it). Kept light, as it lies over the moving scene:
  *  • no backdrop blur or blend modes, which would make the browser blend it again on every frame of the scene;
  *  • its HTML is worked out each second but only put on the page when it changes, once a minute or when the weather does;
  *  • the live dot pulses only while the scene itself is animating ('live'), never while you work in an app.
@@ -17,7 +19,9 @@
   // x, y: where the weather panel (either style) was moved to (widgets.js), its top left as a share of the page; null in
   // its corner
   const DEFAULTS = { style: 'classic', accent: 'auto', opacity: 0.94, dimNight: true, x: null, y: null };
-  const STYLES = ['classic', 'neon'];
+  // in the order of every list of them: the app's, Lively's (by number) and the test panel's
+  const STYLES = ['classic', 'neon', 'glass', 'minimal', 'bar', 'clock'];
+  const STYLE_NAMES = ['Classic panel', 'Neon weather dashboard', 'Glass card', 'Minimal, no box', 'Bar along an edge', 'Big clock card'];
   // the colours of its glow: neon tubes' colours, bright and a little soft
   const ACCENTS = { cyan: [59, 232, 255], magenta: [255, 79, 216], lime: [166, 255, 59], amber: [255, 178, 59], ice: [191, 227, 255] };
   const ACCENT_NAMES = ['auto', ...Object.keys(ACCENTS)];
@@ -42,6 +46,7 @@
    * all on the page. `base` is its own class.
    */
   function placePanel(el, base, ui, d) {
+    el.style.width = ''; // (the bar's own)
     const free = d && typeof d.x === 'number' && typeof d.y === 'number';
     const size = `size-${ui.panelSize || 'medium'}`;
     // the screens, when they are not alike (a landscape one beside a portrait one): the page's corner may be on none
@@ -88,6 +93,45 @@
     el.style.top = `${Math.round(top)}px`;
   }
 
+  const SCALE = { small: 0.78, medium: 1, large: 1.3 };
+
+  /**
+   * The bar (3.0.1) along the top or bottom of one screen, as wide as the screen less a margin: the corner chooses the
+   * screen (its side) and the edge (top or bottom); moved by hand it stays on the screen it was put on, at that height.
+   */
+  function placeBar(el, base, ui, d) {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const S = LE.Screens;
+    const whole = { left: 0, top: 0, width: W, height: H, right: W, bottom: H, work: { left: 0, top: 0, right: W, bottom: H } };
+    const L = S ? S.now() : [whole];
+    const pick = (b) => (S && L.length ? S.under(b, L) : null) || L[0] || whole;
+    const free = d && typeof d.x === 'number' && typeof d.y === 'number';
+    const pos = String(ui.panelPosition || 'right-bottom');
+    let s;
+    if (free) s = pick({ left: d.x * W, top: d.y * H, width: 1, height: 1 });
+    else {
+      const at = S && L.length ? S.corner(pos, 0, 0, L) : { left: pos.startsWith('right') ? W - 44 : 44, top: 40 };
+      s = pick({ left: at.left, top: at.top, width: 1, height: 1 });
+    }
+    const k = s.work || s;
+    const size = ui.panelSize || 'medium';
+    const scale = SCALE[size] || 1;
+    // as wide as it can be at its size; on a narrow screen it leaves out the days, then the sun and some hours
+    const w = Math.max(200, Math.round((k.right - k.left - 48) / scale));
+    el.className = `${base} pos-free size-${size}${w < 1240 ? ' narrow' : ''}${w < 860 ? ' tiny' : ''}`;
+    el.style.width = `${w}px`;
+    el.style.left = `${Math.round(k.left + 24)}px`;
+    el.style.top = '0px';
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    const h = r && r.height > 0 ? r.height : 0;
+    let top;
+    if (free) top = Math.max(s.top, Math.min(d.y * H, s.bottom - h));
+    else if (pos.endsWith('bottom')) top = Math.min(k.bottom - 20, s.bottom - 68) - h;
+    else top = k.top + 20;
+    el.style.top = `${Math.round(top)}px`;
+  }
+
   /** The glow's colour, [r, g, b]: as chosen, or by the time of day: cyan by day, amber when the sun is low, magenta at dusk, ice at night. */
   function accentFor(name, sunAltDeg) {
     if (ACCENTS[name]) return ACCENTS[name];
@@ -129,6 +173,8 @@
       time: hm(now),
       ampm: ap(now),
       day: now.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/,/g, '').toUpperCase(),
+      date: now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/,/g, ''),
+      brief: [], // wind, humidity and visibility in a line, for the styles with no tiles
       icon: 'sun',
       temp: '—',
       cond: 'No weather data yet',
@@ -161,6 +207,9 @@
       m.tiles.push({ k: 'Humidity', v: num(rec.humidity) ? `${Math.round(rec.humidity)}` : '—', u: num(rec.humidity) ? '%' : '', bar: num(rec.humidity) ? rec.humidity / 100 : null });
       const v = rec.visibility;
       m.tiles.push({ k: 'Visibility', v: num(v) ? (v >= 10000 ? `${Math.round(v / 1000)}` : (v / 1000).toFixed(1)) : '—', u: num(v) ? 'km' : '' });
+      m.brief.push({ k: 'Wind', v: num(ws) ? `${Math.round(ws)} km/h ${ws >= 1 ? compass(rec.windDir ?? 0) : ''}`.trim() : '—' });
+      m.brief.push({ k: 'Humidity', v: num(rec.humidity) ? `${Math.round(rec.humidity)}%` : '—' });
+      m.brief.push({ k: 'Visibility', v: num(v) ? `${v >= 10000 ? Math.round(v / 1000) : (v / 1000).toFixed(1)} km` : '—' });
       m.tiles.push({ k: 'Cloud', v: num(rec.cloud) ? `${Math.round(rec.cloud)}` : '—', u: num(rec.cloud) ? '%' : '', bar: num(rec.cloud) ? rec.cloud / 100 : null });
       const next = fc && fc.hours && fc.hours[0];
       const chance = next && num(next.rainChance) ? next.rainChance : null;
@@ -179,6 +228,7 @@
       const names = ['TODAY', 'TOMORROW'];
       m.days = fc.days.slice(0, 3).map((d, i) => ({
         name: i === 0 || i === 1 ? names[i] : new Date(d.time + 12 * 3600e3).toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase(),
+        short: i === 0 ? 'Today' : new Date(d.time + 12 * 3600e3).toLocaleDateString('en-GB', { weekday: 'short' }),
         icon: iconOf(d.code, false),
         hi: tt(d.max),
         lo: tt(d.min),
@@ -313,8 +363,8 @@
     );
   }
 
-  /** The dashboard's HTML for a model. */
-  function html(m) {
+  /** The neon dashboard's HTML for a model. */
+  function neonHtml(m) {
     const tiles = m.tiles
       .map(
         (t) =>
@@ -353,6 +403,91 @@
     );
   }
 
+  // ---- the four more styles (3.0.1), from the same model ---------------------------------------------------------------
+  const hiLo = (m, cls) => (m.hi ? `<span class="${cls}"><span class="hi">H ${esc(m.hi)}</span><span class="lo">L ${esc(m.lo)}</span></span>` : '');
+  const statusLine = (m, cls) => (m.status ? `<div class="${cls}">${esc(m.status)}</div>` : '');
+  const nextRows = (m, cls, ic) => ((m.next || []).length ? `<div class="${cls}">${m.next.map((n) => `<div>${icon(n.icon, ic)}<span>${esc(n.text)}</span></div>`).join('')}</div>` : '');
+  /** Every other hour of the next eight, from the next one: "3p 26°  5p 24°  7p 22°  9p 21°". */
+  const everyOther = (hours) => hours.filter((_, i) => i % 2 === 1);
+
+  /** Glass: a soft frosted card, a big temperature, the next hours as small columns and a line of wind, humidity and visibility. */
+  function glassHtml(m) {
+    const hrs = m.hours.slice(0, 6);
+    return (
+      `<div class="g-head"><span class="g-place">${esc(m.place)}</span><span class="g-when">${esc(m.time)}${m.ampm ? ' ' + esc(m.ampm) : ''}</span></div>` +
+      `<div class="g-date">${esc(m.date)}</div>` +
+      `<div class="g-now">${icon(m.icon, 'g-icon')}<div class="g-temp">${esc(m.temp)}</div>` +
+      `<div class="g-cond"><div class="g-c1">${esc(m.cond)}</div>${m.feels ? `<div class="g-c2">${esc(m.feels)}</div>` : ''}${hiLo(m, 'g-hl')}</div></div>` +
+      (hrs.length ? `<div class="g-hrs">${hrs.map((h, i) => `<div${i ? '' : ' class="now"'}><em>${i ? esc(h.h) : 'Now'}</em>${icon(h.icon, 'g-hi')}<b>${esc(h.text)}</b></div>`).join('')}</div>` : '') +
+      nextRows(m, 'g-next', 'g-ni') +
+      (m.brief.length ? `<div class="g-brief">${m.brief.map((b) => `<span>${esc(b.k)} <b>${esc(b.v)}</b></span>`).join('')}</div>` : '') +
+      statusLine(m, 'g-status')
+    );
+  }
+
+  /** Minimal: no box; a large temperature, the sky's words and the place over the scene, what comes next and a line of hours. */
+  function minimalHtml(m) {
+    const hrs = everyOther(m.hours);
+    return (
+      `<div class="m-top"><div class="m-temp">${esc(m.temp)}</div><div class="m-side">` +
+      `<div class="m-cond">${icon(m.icon, 'm-icon')}<span>${esc(m.cond)}</span></div>` +
+      `<div class="m-place">${esc(m.place)}</div>${hiLo(m, 'm-hl')}</div></div>` +
+      nextRows(m, 'm-next', 'm-ni') +
+      (hrs.length ? `<div class="m-hrs">${hrs.map((h) => `<span><em>${esc(h.h)}</em> ${esc(h.text)}</span>`).join('')}</div>` : '') +
+      statusLine(m, 'm-status')
+    );
+  }
+
+  /** Bar: in one row along an edge, now, the next eight hours, three days, sunrise and sunset, and the time. */
+  function barHtml(m) {
+    const part = (cls, inner) => `<div class="b-part ${cls}">${inner}</div>`;
+    return (
+      `<div class="b-now">${icon(m.icon, 'b-icon')}<b class="b-temp">${esc(m.temp)}</b><div class="b-cond"><div>${esc(m.cond)}</div>` +
+      `<small>${esc(m.place)}${m.hi ? ` · H ${esc(m.hi)} L ${esc(m.lo)}` : ''}</small></div></div>` +
+      (m.hours.length ? part('b-hrs', m.hours.map((h, i) => `<div${i ? '' : ' class="now"'}><em>${i ? esc(h.h) : 'Now'}</em>${icon(h.icon, 'b-hi')}<b>${esc(h.text)}</b></div>`).join('')) : '') +
+      (m.days.length ? part('b-days', m.days.map((d) => `<div><em>${esc(d.short)}</em>${icon(d.icon, 'b-hi')}<b>${esc(d.hi)}</b><span>${esc(d.lo)}</span></div>`).join('')) : '') +
+      part('b-sun', `<div>${icon('sunrise', 'b-si')}<b>${esc(m.sunrise)}</b></div><div>${icon('sunset', 'b-si')}<b>${esc(m.sunset)}</b></div>`) +
+      part('b-time', `<b>${esc(m.time)}<i>${esc(m.ampm)}</i></b><small>${esc(m.day)}</small>`)
+    );
+  }
+
+  /** The next hours as a thin line, for the clock card. */
+  function thinLine(hours) {
+    const W = 332; // as wide as the card inside
+    const H = 24;
+    const n = hours.length;
+    const ts = hours.map((h) => h.t);
+    const lo = Math.min(...ts);
+    const span = Math.max(Math.max(...ts) - lo, 4);
+    const mid = (Math.max(...ts) + lo) / 2;
+    const pts = hours.map((h, i) => [((i + 0.5) * W) / n, 4 + (1 - (h.t - mid + span / 2) / span) * 16]);
+    return (
+      `<svg class="c-line" viewBox="0 0 ${W} ${H}"><polyline points="${pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}"/>` +
+      `<circle cx="${pts[0][0].toFixed(1)}" cy="${pts[0][1].toFixed(1)}" r="2.6"/></svg>`
+    );
+  }
+
+  /** Clock: a large time and date first, the weather under it in a line, the next hours as a thin line. */
+  function clockHtml(m) {
+    return (
+      `<div class="c-time">${esc(m.time)}<i>${esc(m.ampm)}</i></div>` +
+      `<div class="c-date">${esc(m.date)}</div>` +
+      '<div class="c-rule"></div>' +
+      `<div class="c-wx">${icon(m.icon, 'c-icon')}<b>${esc(m.temp)}</b><span class="c-cond">${esc(m.cond)}</span>${hiLo(m, 'c-hl')}</div>` +
+      `<div class="c-place">${esc(m.place)}${m.brief.length ? ` · ${esc(m.brief[0].v)}` : ''}</div>` +
+      // every other hour written under its point on the line
+      (m.hours.length ? `<div class="c-sec">${thinLine(m.hours)}<div class="c-hrs">${m.hours.map((h, i) => (i % 2 ? `<span><em>${esc(h.h)}</em> ${esc(h.text)}</span>` : '<span></span>')).join('')}</div></div>` : '') +
+      statusLine(m, 'c-status')
+    );
+  }
+
+  const HTML = { neon: neonHtml, glass: glassHtml, minimal: minimalHtml, bar: barHtml, clock: clockHtml };
+
+  /** The HTML of a style (the neon dashboard's by default) for a model. */
+  function html(m, style) {
+    return (HTML[style] || neonHtml)(m);
+  }
+
   class Dashboard {
     constructor(parent, cfg) {
       this.cfg = cfg;
@@ -366,9 +501,9 @@
       this.apply();
     }
 
-    /** Whether it is the panel on screen. */
+    /** Whether it is the panel on screen: any style but the classic panel (overlay.js). */
     shown() {
-      return !!this.cfg.ui.showPanel && this.cfg.dash.style === 'neon';
+      return !!this.cfg.ui.showPanel && this.cfg.dash.style !== 'classic';
     }
 
     /** New settings from the app, Lively or the test panel; null: as they start. */
@@ -381,7 +516,10 @@
     /** Where it is and whether it shows: the classic panel's corner and size. */
     apply() {
       this.el.style.display = this.shown() ? '' : 'none';
-      placePanel(this.el, 'dash' + (this._anim ? ' anim' : ''), this.cfg.ui, this.cfg.dash);
+      const d = this.cfg.dash;
+      const base = 'dash' + (d.style !== 'neon' && d.style !== 'classic' ? ' ' + d.style : '') + (this._anim ? ' anim' : '');
+      if (d.style === 'bar') placeBar(this.el, base, this.cfg.ui, d);
+      else placePanel(this.el, base, this.cfg.ui, d);
     }
 
     /** Once a second. `fc`: the forecast, or null; `animate`: the scene is animating, so the live dot may pulse. */
@@ -399,10 +537,15 @@
         this._anim = !!animate;
         this.el.classList.toggle('anim', this._anim);
       }
-      const h = html(model(now, state, rec, info, fc, this.cfg.ui));
+      const h = html(model(now, state, rec, info, fc, this.cfg.ui), d.style);
       if (h !== this._html) {
         this._html = h;
         this.el.innerHTML = h;
+        // a new style, or the bar grown or shrunk by what it says: placed again now it has its size
+        if (d.style === 'bar' || this._placed !== d.style) {
+          this._placed = d.style;
+          this.apply();
+        }
       }
     }
 
@@ -418,6 +561,9 @@
   LE.Dashboard.DEFAULTS = DEFAULTS;
   LE.Dashboard.ACCENTS = ACCENTS;
   LE.Dashboard.ACCENT_NAMES = ACCENT_NAMES;
+  LE.Dashboard.STYLES = STYLES;
+  LE.Dashboard.STYLE_NAMES = STYLE_NAMES;
+  LE.Dashboard.placeBar = placeBar;
   LE.Dashboard.sanitize = sanitize;
   LE.Dashboard.accentFor = accentFor;
   LE.Dashboard.model = model;
