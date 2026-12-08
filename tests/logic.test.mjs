@@ -2694,6 +2694,9 @@ test('every place that names the version agrees, and the download links point at
     const text = read(page);
     assert.ok(text.includes(`releases/download/v${version}/LivingEarthHimalaya-${version}.exe`), page + ' links to this version');
     assert.ok(!text.includes('LivingEarthHimalaya.exe'), page + ' has no name without a version');
+    for (const [name, named] of text.matchAll(/LivingEarthHimalaya-(\d+\.\d+\.\d+)\.exe/g)) {
+      assert.equal(named, version, page + ' names ' + name);
+    }
   }
 });
 
