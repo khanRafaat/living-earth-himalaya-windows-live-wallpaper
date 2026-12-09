@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.khanrafaat.LivingEarthHimalaya</id>
+  <name>Living Earth Himalaya</name>
+  <summary>A live Himalayan wallpaper that follows the real sky and your weather</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.khanrafaat">
+    <name>Khan Rafaat Abtahe</name>
+  </developer>
+  <description>
+    <p>A real-time Himalayan panorama behind your desktop icons. Its sun, moon, stars, clouds, wind, rain and snow follow
+      the real sky and the weather where you are. Birds, a road with buses and jeeps, paragliders, prayer flags and village
+      lights come and go with the time of day and the season.</p>
+    <p>It holds still while you work in an app, so your apps have the graphics chip to themselves, and spans several
+      monitors as one view. A clock in the sky, a weather panel and your own sky picture are optional.</p>
+  </description>
+  <launchable type="desktop-id">io.github.khanrafaat.LivingEarthHimalaya.desktop</launchable>
+  <url type="homepage">https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/</url>
+  <url type="bugtracker">https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/issues</url>
+  <url type="vcs-browser">https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/images/cover.jpg</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="3.1.0" date="2026-12-09"/>
+  </releases>
+</component>

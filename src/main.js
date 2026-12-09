@@ -382,6 +382,33 @@
   const FADE_FPS = 10; // enough for a slow dissolve. Birds on screen raise it to calmFps
   let lastFrame = 0;
   let lastReal = performance.now();
+
+  // The stall watch (3.1.0). On 2026-12-09 an autostart left Edge's GPU process stuck in a driver call: no frame came
+  // again, and the wallpaper stood frozen until it was started again by hand. Every frame stamps the time here; a timer
+  // (timers keep running when frames stop) puts "LE stalled" in the title when frames are due and none has come for 30 s,
+  // and the app, on Windows or Linux, starts the renderer again. Frames are due while the scene moves (live, rest) and
+  // while a held picture is drawn a band at a time (hold); not while it is paused, hidden, or shaping the mountains.
+  const STALL_MS = 30000;
+  let lastRafAt = performance.now();
+  let stallSaid = false;
+  function raf(cb) {
+    return requestAnimationFrame((ts) => {
+      lastRafAt = performance.now();
+      stallSaid = false;
+      cb(ts);
+    });
+  }
+  function stallWatch() {
+    const now = performance.now();
+    const due = !paused || holdRaf !== 0;
+    if (!due || !window.__leReady || document.hidden || !renderer || renderer.status !== 'running') {
+      lastRafAt = now; // the 30 s count from when frames become due
+      return;
+    }
+    if (stallSaid || now - lastRafAt < STALL_MS) return;
+    stallSaid = true;
+    document.title = 'LE stalled ' + Math.round((now - lastRafAt) / 1000) + ' s; ' + renderer.status;
+  }
   let lastPanel = 0;
   // The motion's own time (state.time): real time between frames, but a late frame or a pause never makes a leap
   const sceneClock = new LE.SceneClock(performance.now());
@@ -476,7 +503,7 @@
       }
     }
     fadeTimer = setTimeout(() => {
-      fadeRaf = requestAnimationFrame(fadeFrame);
+      fadeRaf = raf(fadeFrame);
     }, Math.max(wait, 0));
   }
   function stopFade() {
@@ -488,17 +515,17 @@
   function scheduleFrame() {
     if (slowMs && renderer && renderer.status === 'running') {
       slowTimer = setTimeout(() => {
-        rafId = requestAnimationFrame(frame);
+        rafId = raf(frame);
       }, slowMs);
     } else {
-      rafId = requestAnimationFrame(frame);
+      rafId = raf(frame);
     }
   }
 
   function frame(ts) {
     // Slow mode has few scenes to draw, so it waits for the GPU rather than missing its turn
     if (slowMs && renderer && renderer.status === 'running' && !renderer.frameDone()) {
-      rafId = requestAnimationFrame(frame);
+      rafId = raf(frame);
       return;
     }
     scheduleFrame();
@@ -706,7 +733,7 @@
         renderer.forgetPictures();
       }
       lastFrame = 0;
-      rafId = requestAnimationFrame(frame);
+      rafId = raf(frame);
     }
   }
   document.addEventListener('visibilitychange', () => {
@@ -749,13 +776,13 @@
     renderer.refreshSky();
     renderer.forgetFrame();
     if (!renderer.holdBegin(state, dt)) return planHold();
-    holdRaf = requestAnimationFrame(holdBand);
+    holdRaf = raf(holdBand);
   }
   function holdBand() {
     holdRaf = 0;
     if (!paused || !holdMs) return;
     if (renderer.frameDone() && renderer.holdStep(lastState)) return planHold();
-    holdRaf = requestAnimationFrame(holdBand);
+    holdRaf = raf(holdBand);
   }
   // A change to how the scene looks (the sky picture) shows at once: the pictures kept for the fades are old, and while
   // held still one new picture is drawn now instead of within the minute
@@ -821,7 +848,7 @@
     if (paused) return;
     cancelAnimationFrame(rafId);
     clearTimeout(slowTimer);
-    rafId = requestAnimationFrame(frame);
+    rafId = raf(frame);
   }
 
   // ---------------------------------------------------------------- Lively integration
@@ -1100,5 +1127,6 @@
     });
   }
 
-  rafId = requestAnimationFrame(frame);
+  rafId = raf(frame);
+  if (cfg.hosted) setInterval(stallWatch, 2000);
 })();

@@ -1,0 +1,8 @@
+{
+  "uuid": "livingearth@khanrafaat.github.io",
+  "name": "Living Earth Himalaya",
+  "description": "Puts the Living Earth Himalaya live wallpaper behind the desktop's icons, across every monitor, and tells it when an app is in front so it can hold still. It needs the Living Earth Himalaya app, which installs this for you.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "url": "https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper",
+  "version-name": "3.1.0"
+}

@@ -1,0 +1,9 @@
+# GNOME Shell (46, Ubuntu 24.04) running headless with virtual monitors, to try the wallpaper's GNOME extension on a PC
+# without Linux. Software rendering only. Built on living-earth-dev (Dockerfile).
+#
+#   docker build -t living-earth-gnome -f linux/dev/Dockerfile.gnome linux/dev
+FROM living-earth-dev
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gnome-shell gnome-shell-extension-desktop-icons-ng gnome-shell-extension-prefs nautilus \
+      gsettings-desktop-schemas dconf-cli at-spi2-core xwayland \
+    && rm -rf /var/lib/apt/lists/*

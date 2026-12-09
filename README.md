@@ -21,7 +21,7 @@ You do not need Lively, Wallpaper Engine, Steam, an installer, admin rights or a
 
 ## Download and set your wallpaper
 
-### **[Download LivingEarthHimalaya-3.0.1.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.0.1/LivingEarthHimalaya-3.0.1.exe)**
+### **[Download LivingEarthHimalaya-3.1.0.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/LivingEarthHimalaya-3.1.0.exe)**
 
 About 2.4 MB. For Windows 11 version 24H2 or later.
 
@@ -34,6 +34,28 @@ The mountains now sit behind your desktop icons like a normal wallpaper, with a 
 **Not sure which Windows you have?** Press **Win + R**, type `winver` and press Enter. If your version is older than 24H2, the app tells you so. Use [Lively](#option-2-lively-wallpaper-for-windows-10-and-older-windows-11) instead.
 
 **Why does Windows warn you?** The app is not code-signed, because a signing certificate costs money every year. If you would rather not click through the warning, read the source and build it yourself with `host\build.cmd`. Each release lists the file's SHA-256 checksum.
+
+### Linux
+
+The same wallpaper, with the same settings as the Windows app, for Linux:
+
+- **Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin:** [download the .deb](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya_3.1.0_all.deb) and double-click it.
+- **Fedora 40 or later, openSUSE Tumbleweed:** [download the .rpm](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya-3.1.0-1.noarch.rpm) and double-click it.
+- **Any Linux, Arch too:** run this in a terminal. It installs the right package and opens the app:
+
+  ```sh
+  curl -fsSL https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/install.sh | sh
+  ```
+
+Your software centre installs it and everything it needs (WebKitGTK, GTK 4) after your password. Open **Living Earth Himalaya** from your apps, choose your options and click **Set wallpaper**. It goes behind your desktop icons and spans all your monitors as one view, starts when you sign in, and updates itself.
+
+| Desktop | What you get |
+|---|---|
+| GNOME (Ubuntu, Fedora) | The live scene behind your desktop icons, across all your monitors, through a small GNOME extension the app installs. The first time, sign out and in once. |
+| Sway, Hyprland and other Wayland desktops without desktop icons | The live scene across all your monitors (layer-shell; the app brings gtk4-layer-shell where the system has none). |
+| KDE Plasma, Xfce, MATE, Cinnamon | These desktops draw their own background under the icons, so the scene can't go under them. You choose in the settings: **the live scene** (the desktop icons are hidden while it runs) or **your icons**, with the desktop picture showing the scene for the time of day. A Plasma plug-in that puts the live scene under KDE's icons is planned. |
+
+Anything else it needs that your system is missing, the app installs itself, asking for your password. It keeps its settings in `~/.config/living-earth`, and the WeatherAPI.com key in your keyring.
 
 ### Using the app
 
@@ -126,6 +148,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 | | |
 |---|---|
 | **Windows** | Windows 11 version 24H2 or later for the app. Windows 10 and older Windows 11 through [Lively](#option-2-lively-wallpaper-for-windows-10-and-older-windows-11). |
+| **Linux** | Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Fedora 40 or later, openSUSE Tumbleweed or Arch, with GNOME, KDE Plasma, Cinnamon, Xfce, MATE, Sway or Hyprland. The packages bring WebKitGTK and GTK 4. |
 | **Other software** | None to install. The app uses Microsoft Edge, which comes with Windows 11. |
 | **Graphics** | Any graphics chip with WebGL 2. A dedicated graphics card is not needed. If the PC has both, the wallpaper asks for the dedicated one. Without one, **Draw with: Processor** draws on the processor instead. |
 | **Screens** | One or two. Designed for 1920 × 1080 each (3840 × 1080 together). Other sizes adapt, and so does a landscape screen beside a portrait one. |
@@ -176,7 +199,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 ## Frequently asked questions
 
 ### How do I get a live wallpaper on Windows 11?
-On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.0.1.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
+On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.1.0.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
 
 ### Do I need Lively or Wallpaper Engine?
 No. The exe sets the wallpaper by itself on Windows 11 version 24H2 or later, with nothing else to install. Lively is only for older versions of Windows.

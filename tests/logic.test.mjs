@@ -8304,3 +8304,168 @@ test('the tree follows the screens\' frame: set after the first resize, it still
   assert.ok(bake.includes('this._layTree();'), 'each bake checks the view');
   assert.ok(src.includes('this._layTree(true);\n      if (this._compiled) this._startBake();'), 'a resize lays it out always');
 });
+
+// ---------------------------------------------------------------------------------------------- the Linux app (linux/)
+// It is the Windows app's counterpart: the same settings, the same lists, the same address and state.js for the page.
+const readRepo = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+const between = (text, from, to) => {
+  const i = text.indexOf(from);
+  assert.ok(i >= 0, 'finds ' + from);
+  return text.slice(i, text.indexOf(to, i + from.length));
+};
+const csArray = (cs, name) => {
+  const m = cs.match(new RegExp(name + ' = \\{([^}]*)\\}'));
+  assert.ok(m, 'the exe has ' + name);
+  return [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]);
+};
+const pyList = (py, name) => {
+  const m = py.match(new RegExp('^\\s*' + name + " = \\[([^\\]]*)\\]", 'm'));
+  assert.ok(m, 'the Linux app has ' + name);
+  return [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]);
+};
+
+test('the Linux app keeps the same settings, in the same file format, as the Windows app', () => {
+  const cs = readRepo('host/LivingEarthHost.cs');
+  const py = readRepo('linux/livingearth/settings.py');
+  const win = new Set([...cs.matchAll(/b\.Append\("([a-z0-9.]+)="\)/g)].map((m) => m[1]));
+  const lin = new Set([...py.matchAll(/b\.append\('([a-z0-9.]+)=/g)].map((m) => m[1]));
+  const loop = between(between(py, '    def serialize(self):', '        b.append(\'paraglidersize='), 'for k in [', ']:');
+  for (const m of loop.matchAll(/'([a-z]+)'/g)) lin.add(m[1]);
+  // the WeatherAPI.com key: in the file on Windows (encrypted for the Windows user), in the keyring on Linux
+  win.delete('weatherapikey');
+  assert.deepEqual([...lin].sort(), [...win].sort());
+  // the same order, so a settings file reads the same in both
+  const winOrder = [...cs.matchAll(/b\.Append\("([a-z0-9.]+)="\)/g)].map((m) => m[1]).filter((k) => k !== 'weatherapikey');
+  // written as Settings.serialize does: its own keys, then the sky picture's, the clock's and the panel's
+  const keysOf = (text) => (text.match(/b\.append\('[a-z0-9.]+=|for k in \[[^\]]*\]/g) || []).flatMap((s) =>
+    s.startsWith('for') ? [...s.matchAll(/'([a-z]+)'/g)].map((m) => m[1]) : [s.slice(10, -1)]);
+  const linOrder = [between(py, '    def serialize(self):', '    @staticmethod'), between(py, 'class SkyLook', '    def js('),
+    between(py, 'class ClockLook', '    def js('), between(py, 'class DashLook', '    def js(')].flatMap(keysOf);
+  assert.deepEqual(linOrder, winOrder);
+});
+
+test('the Linux app offers the same choices as the Windows app', () => {
+  const cs = readRepo('host/LivingEarthHost.cs');
+  const py = readRepo('linux/livingearth/settings.py');
+  const pairs = [['Qualities', 'QUALITIES'], ['Corners', 'CORNERS'], ['PanelSizes', 'PANEL_SIZES'], ['Traffics', 'TRAFFICS'],
+    ['GliderSizes', 'GLIDER_SIZES'], ['Devices', 'DEVICES'], ['Sources', 'SOURCES'], ['Fits', 'FITS'], ['Spreads', 'SPREADS'],
+    ['Lights', 'LIGHTS'], ['Blends', 'BLENDS'], ['Shows', 'SHOWS'], ['Weights', 'WEIGHTS'], ['Colours', 'COLOURS'],
+    ['Neons', 'NEONS'], ['Accents', 'ACCENTS'], ['StyleNames', 'STYLE_NAMES']];
+  for (const [c, p] of pairs) assert.deepEqual(pyList(py, p), csArray(cs, c), c);
+  // two classes call their list Styles: the clock's and the panel's
+  const clockCs = between(cs, 'public sealed class ClockLook', 'public ClockLook Copy');
+  const dashCs = between(cs, 'public sealed class DashLook', 'public DashLook Copy');
+  assert.deepEqual(pyList(between(py, 'class ClockLook', 'def __init__'), 'STYLES'), csArray(clockCs, 'Styles'));
+  assert.deepEqual(pyList(between(py, 'class DashLook', 'def __init__'), 'STYLES'), csArray(dashCs, 'Styles'));
+  const places = readRepo('linux/livingearth/clockplaces.py');
+  assert.deepEqual(pyList(places, 'SPOTS'), csArray(cs, 'Spots'));
+});
+
+test('the Linux app opens the page with the same address and tells it the same things in state.js', () => {
+  const cs = readRepo('host/LivingEarthHost.cs');
+  const py = readRepo('linux/livingearth/page.py');
+  const words = (text, re) => new Set([...text.matchAll(re)].map((m) => m[1]));
+  const loops = (text) => new Set([...text.matchAll(/for k in \(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+)'/g)].map((x) => x[1])));
+  const qCs = words(between(cs, 'private string PageQuery()', '\n        }\n'), /&([a-z]+)=/g);
+  const qPy = words(between(py, 'def page_query(', '\ndef '), /&([a-z]+)=/g);
+  for (const k of loops(between(py, 'def page_query(', '\ndef '))) qPy.add(k);
+  qPy.delete('s'); // '&%s=0' % k
+  assert.deepEqual([...qPy].sort(), [...qCs].sort(), 'the address');
+  const sCs = words(between(cs, 'private void WriteState(string pace)', 'string text = js.ToString()'), /[{,] ([a-zA-Z]+): /g);
+  const body = between(py, 'def state_js(', '\nclass ');
+  const sPy = words(body, /[{,] ([a-zA-Z]+): /g);
+  for (const k of loops(body)) sPy.add(k);
+  sPy.delete('s');
+  sPy.delete('id'); // in the empty sky picture it sends when none is kept, "{ id: '' }"
+  assert.deepEqual([...sPy].sort(), [...sCs].sort(), 'state.js');
+});
+
+test('the Linux app carries a version that goes with the exe, and the site and README link its files', () => {
+  const { version } = JSON.parse(readRepo('package.json'));
+  const linux = readRepo('linux/livingearth/version.py').match(/VERSION = '([^']+)'/)[1];
+  const [base, pre] = linux.split('-');
+  const n = (v) => v.split('.').map(Number);
+  const cmp = (a, b) => { for (let i = 0; i < 3; i++) if (n(a)[i] !== n(b)[i]) return n(a)[i] - n(b)[i]; return 0; };
+  // the same version, or a beta of the next one (a beta ships only for Linux, as a pre-release)
+  assert.ok(pre ? cmp(base, version) > 0 : base === version, `linux ${linux}, exe ${version}`);
+  assert.ok(readRepo('linux/gnome-extension/livingearth@khanrafaat.github.io/metadata.json').includes(`"version-name": "${base}"`), 'the GNOME extension');
+  for (const page of ['README.md', 'docs/index.html']) {
+    const text = readRepo(page);
+    const deb = linux.replace('-', '~');
+    assert.ok(text.includes(`releases/download/v${linux}/living-earth-himalaya_${deb}_all.deb`), page + ' links the .deb');
+    for (const [, named] of text.matchAll(/living-earth-himalaya_([0-9.~a-z]+)_all\.deb/g)) assert.equal(named, deb, page);
+    assert.ok(text.includes('install.sh'), page + ' gives the one-line installer');
+  }
+});
+
+// ------------------------------------------------------------------------------- the stall watch (3.1.0)
+// 2026-12-09: after an autostart Edge's GPU process hung in a driver call and no frame came again: frozen until restarted.
+test('the page says "LE stalled" when frames are due and none came for 30 s, and only then', () => {
+  const src = readSrc('main.js');
+  assert.equal((src.match(/requestAnimationFrame\(/g) || []).length, 1, 'every frame goes through raf(), which stamps the time');
+  assert.ok(src.includes('if (cfg.hosted) setInterval(stallWatch, 2000);'), 'only in the app, on a timer');
+  const body = between(src, '  const STALL_MS = 30000;', "renderer.status;\n  }\n") + 'renderer.status;\n  }\n';
+  const make = () => {
+    const sb = { t: 0, title: '', paused: false, holdRaf: 0, ready: true, hidden: false, status: 'running', frames: [] };
+    const fn = new Function('sb', `
+      const performance = { now: () => sb.t };
+      const window = { get __leReady() { return sb.ready; } };
+      const document = { get hidden() { return sb.hidden; }, set title(v) { sb.title = v; } };
+      const requestAnimationFrame = (cb) => { sb.frames.push(cb); return 1; };
+      let paused, holdRaf, renderer;
+      const sync = () => { paused = sb.paused; holdRaf = sb.holdRaf; renderer = { status: sb.status }; };
+      ${body}
+      return { watch() { sync(); stallWatch(); }, frame() { raf(() => {})(0); }, raf };
+    `);
+    const api = fn(sb);
+    api.frame = () => { api.raf(() => {}); sb.frames.shift()(sb.t); };
+    return [sb, api];
+  };
+  let [sb, w] = make();
+  for (sb.t = 0; sb.t <= 28000; sb.t += 2000) w.watch();
+  assert.equal(sb.title, '', 'not before 30 s');
+  sb.t = 32000; w.watch();
+  assert.match(sb.title, /^LE stalled 32 s; running$/);
+  sb.title = ''; sb.t = 34000; w.watch();
+  assert.equal(sb.title, '', 'once, until frames come again');
+  w.frame(); sb.t = 70000; w.watch();
+  assert.match(sb.title, /^LE stalled 36 s/, 'and again after frames came and stopped again');
+  // paused (still, or held between pictures), hidden, not ready or shaping the mountains: no frames are due
+  for (const set of [{ paused: true }, { hidden: true }, { ready: false }, { status: 'baking' }]) {
+    [sb, w] = make();
+    Object.assign(sb, set);
+    for (sb.t = 0; sb.t <= 120000; sb.t += 2000) w.watch();
+    assert.equal(sb.title, '', JSON.stringify(set));
+    // frames due again: the 30 s count from then
+    Object.assign(sb, { paused: false, hidden: false, ready: true, status: 'running' });
+    sb.t += 20000; w.watch();
+    assert.equal(sb.title, '', JSON.stringify(set) + ' then due: counted from then');
+  }
+  // held, drawing a picture a band at a time: frames are due
+  [sb, w] = make();
+  Object.assign(sb, { paused: true, holdRaf: 7 });
+  for (sb.t = 0; sb.t <= 32000; sb.t += 2000) w.watch();
+  assert.match(sb.title, /^LE stalled/, 'a held picture that never finishes');
+});
+
+test('on "LE stalled" the Windows app starts Edge again, cleanly and at most three times an hour', () => {
+  const cs = readRepo('host/LivingEarthHost.cs');
+  const news = between(cs, 'internal static string PageNews(string title)', '\n        }\n');
+  assert.ok(news.includes('s.StartsWith("stalled ", StringComparison.Ordinal)'), 'PageNews takes it');
+  assert.ok(between(cs, 'private void WatchPageTitle()', '\n        }\n').includes('RestartStalled(DateTime.UtcNow)'));
+  const restart = between(cs, 'private void RestartStalled(DateTime now)', '\n        }\n');
+  assert.ok(restart.includes('StopEdge(true, CleanCloseMs)'), 'a clean close: the shader cache stays');
+  assert.ok(!restart.includes('EdgeFailed') && !restart.includes('quickDeaths'), 'not a failed start');
+  assert.ok(cs.includes('internal const int StallRestartsPerHour = 3;'));
+  assert.ok(between(cs, 'internal static bool MayRestartStalled', '\n        }\n').includes('(now - t).TotalHours >= 1'));
+});
+
+test('on "LE stalled" the Linux app starts the web view again, but not for frames a covered desktop never gets', () => {
+  const py = readRepo('linux/livingearth/app.py');
+  assert.ok(py.includes("if t.startswith('LE stalled'):\n            self.stalled()"));
+  const body = between(py, '    def stalled(self):', '    # ----');
+  assert.ok(body.includes("not in ('live', 'rest')") && body.includes('self.backend.desktop_hidden()'), 'held or covered: nothing to do');
+  assert.ok(body.includes('terminate_web_process()') && body.includes('r.start()'), 'a new web process, or on GNOME a new window process');
+  assert.ok(py.includes('STALL_RESTARTS = 3'));
+  assert.ok(readRepo('linux/livingearth/renderer.py').includes('TERMINATED_BY_API'), 'ending it on purpose is not a crash');
+});

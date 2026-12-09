@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Living Earth Himalaya
+GenericName=Live wallpaper
+Comment=A live Himalayan wallpaper that follows the real sky and your local weather
+Exec=living-earth-himalaya
+Icon=io.github.khanrafaat.LivingEarthHimalaya
+Terminal=false
+Categories=Utility;DesktopSettings;
+Keywords=wallpaper;live wallpaper;background;desktop;himalaya;weather;
+StartupNotify=true
+SingleMainWindow=true
+Actions=sky;quit;
+
+[Desktop Action sky]
+Name=Sky picture, clock and weather
+Exec=living-earth-himalaya --sky
+
+[Desktop Action quit]
+Name=Exit (back to the normal wallpaper)
+Exec=living-earth-himalaya --exit

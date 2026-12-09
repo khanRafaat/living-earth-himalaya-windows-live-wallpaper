@@ -1,0 +1,7 @@
+# Xfce on X11 (Xvfb, two screens through Xrandr-less Xinerama, software rendering), with its desktop icons (xfdesktop),
+# to try the X11 way on a desktop whose file manager draws the icons. Built on living-earth-dev.
+#   docker build -t living-earth-xfce -f linux/dev/Dockerfile.xfce linux/dev
+FROM living-earth-dev
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xfwm4 xfdesktop4 xfconf xfce4-settings imagemagick x11-utils wmctrl \
+    && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32">
+  <!-- The Windows app's icon (Host.DrawIcon): a peak against the sky -->
+  <circle cx="16" cy="16" r="15" fill="#2c5c8a"/>
+  <polygon points="4,25 14,8 19,16 22,12 29,25" fill="#e8eef4"/>
+</svg>

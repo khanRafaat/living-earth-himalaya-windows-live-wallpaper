@@ -51,8 +51,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Khan Rafaat Abtahe")]
 [assembly: AssemblyCopyright("© 2026 Khan Rafaat Abtahe. MIT licence")]
 [assembly: AssemblyDescription("Living Earth Himalaya live wallpaper. Author: Khan Rafaat Abtahe")]
-[assembly: AssemblyVersion("3.0.1.0")]
-[assembly: AssemblyFileVersion("3.0.1.0")]
+[assembly: AssemblyVersion("3.1.0.0")]
+[assembly: AssemblyFileVersion("3.1.0.0")]
 
 namespace LivingEarth
 {
@@ -2489,6 +2489,8 @@ namespace LivingEarth
             if (form.DetectedNow) nextDetect = DateTime.UtcNow.AddMinutes(30);
             SaveSettings();
             SetStartup(form.StartWithWindows);
+            stallGivenUp = false; // Set wallpaper: the stall watch may start Edge again
+            stallRestarts.Clear();
             ShowMode();
             Place p = settings.Current;
             Log("settings: " + settings.Mode + ", quality " + settings.Quality + ", draw with " + settings.Device + ", " +
@@ -3447,6 +3449,42 @@ namespace LivingEarth
             if (news == null) return;
             long user, kernel;
             Log("page: " + news + (JobTimes(out user, out kernel) ? " (Edge so far: " + ((user + kernel) / 10000000) + " s of processor time)" : ""));
+            if (news.StartsWith("stalled ", StringComparison.Ordinal)) RestartStalled(DateTime.UtcNow);
+        }
+
+        // ------------------------------------------------------------------ the stall watch (3.1.0)
+        // 2026-12-09: after an autostart, Edge's GPU process sat in a driver call for good (its main thread in an Executive
+        // wait, its processor time still): no frame came again and the wallpaper stood frozen, the weather panel too, until
+        // it was started again by hand. Edge runs with --disable-gpu-watchdog (its own watchdog killed long compiles on
+        // this chip), so nothing noticed. Now the page says "LE stalled" when frames are due and none came for 30 s
+        // (src/main.js stallWatch), and Edge is started again here: a clean close, so its shader cache stays, and not
+        // counted as a failed start. At most StallRestartsPerHour an hour; past that it is left as it is until the next start.
+        internal const int StallRestartsPerHour = 3;
+        private readonly List<DateTime> stallRestarts = new List<DateTime>();
+        private bool stallGivenUp;
+
+        /** Whether a stall at `now` may start Edge again, given the restarts before it (and notes this one). */
+        internal static bool MayRestartStalled(List<DateTime> before, DateTime now)
+        {
+            before.RemoveAll(t => (now - t).TotalHours >= 1);
+            if (before.Count >= StallRestartsPerHour) return false;
+            before.Add(now);
+            return true;
+        }
+
+        private void RestartStalled(DateTime now)
+        {
+            if (stallGivenUp || quitting || !running) return;
+            if (!MayRestartStalled(stallRestarts, now))
+            {
+                stallGivenUp = true;
+                Log("page stalled again: " + StallRestartsPerHour + " restarts within the hour already, so it is left as it is until the next start");
+                return;
+            }
+            Log("page stalled: starting Edge again (" + stallRestarts.Count + " of " + StallRestartsPerHour + " this hour)");
+            StopEdge(true, CleanCloseMs);
+            pageTitle = null;
+            nextLaunch = DateTime.MinValue; // KeepEdgeRunning starts it at the next tick
         }
 
         /**
@@ -3459,7 +3497,8 @@ namespace LivingEarth
             string s = title.Substring(3);
             int e = s.IndexOf(" - ", StringComparison.Ordinal);
             if (e >= 0) s = s.Substring(0, e);
-            return s.StartsWith("compiled ", StringComparison.Ordinal) || s.StartsWith("ready ", StringComparison.Ordinal) ? s : null;
+            return s.StartsWith("compiled ", StringComparison.Ordinal) || s.StartsWith("ready ", StringComparison.Ordinal) ||
+                   s.StartsWith("stalled ", StringComparison.Ordinal) ? s : null;
         }
 
         /** The processor time of everything that ran in Edge's job, in 100 ns. */

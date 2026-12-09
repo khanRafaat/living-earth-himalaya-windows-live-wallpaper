@@ -8,7 +8,7 @@
   const LE = (window.LE = window.LE || {});
 
   LE.config = {
-    version: '3.0.1',
+    version: '3.1.0',
 
     location: {
       name: 'Dhaka',

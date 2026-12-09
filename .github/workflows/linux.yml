@@ -1,0 +1,113 @@
+# The Linux downloads, built and checked for every release, and attached to it:
+#   LivingEarthHimalaya-<v>-linux.tar.gz, living-earth-himalaya_<v>_all.deb, living-earth-himalaya-<v>-1.noarch.rpm
+# Each package is installed in a clean Ubuntu, Debian and Fedora, where the system's installer must bring every
+# dependency by itself, and the app must draw the scene there (on the processor: no graphics chip in CI).
+# The Windows exe is not touched here: it is built on Windows (host/build.cmd) and uploaded with the release.
+name: Linux
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build for and attach to (empty: build only)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The Linux app's unit tests
+        run: python3 -m unittest discover -s linux/tests -v
+      - name: The tag is this version
+        if: github.event_name == 'release' || inputs.tag != ''
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          V=$(sed -n "s/^VERSION = '\(.*\)'/\1/p" linux/livingearth/version.py)
+          test "$TAG" = "v$V" || { echo "tag $TAG but linux/livingearth/version.py says $V"; exit 1; }
+
+  layer-shell:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sh linux/build-layer-shell.sh libs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layer-shell-${{ matrix.runner }}
+          path: libs
+
+  build:
+    needs: [unit, layer-shell]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: layer-shell-*
+          path: libs
+          merge-multiple: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm
+      - run: OUT=dist LAYER_SHELL_LIBS=libs sh linux/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            install: apt-get update -qq && apt-get install -y ./dist/*_all.deb xvfb xauth dbus-x11 libgl1-mesa-dri
+          - image: debian:trixie
+            install: apt-get update -qq && apt-get install -y ./dist/*_all.deb xvfb xauth dbus-x11 libgl1-mesa-dri
+          - image: fedora:42
+            install: dnf install -y ./dist/*.noarch.rpm xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 mesa-dri-drivers which
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      # bubblewrap can't make its sandbox inside a CI container; on a desktop WebKit's sandbox stays on
+      WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'
+      GTK_A11Y: none
+      LE_LOG_STDOUT: '1'
+      LE_SELF_TEST_LIMIT: '1500'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install the package, and with it everything it needs
+        run: ${{ matrix.install }}
+      - name: The app draws the scene (self-test)
+        run: |
+          mkdir -p ~/.config/living-earth
+          printf 'quality=eco\nwindowsbackground=off\nautoupdate=off\n' > ~/.config/living-earth/settings.ini
+          export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x720x24" living-earth-himalaya --self-test
+
+  publish:
+    needs: install
+    if: github.event_name == 'release' || inputs.tag != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Attach the Linux files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

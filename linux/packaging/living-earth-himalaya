@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""Starts Living Earth Himalaya: the newest copy that works.
+
+The package puts one copy in /usr/lib/living-earth-himalaya. The app updates itself without a password by putting newer
+copies in ~/.local/share/living-earth/app-<version>/ (the Windows exe swaps itself the same way). This starts the newest
+one that has not failed; a version the app marked failed (state.ini) is skipped, so a bad update can't keep the
+wallpaper from starting. Only the standard library here: it must run even when something else is missing.
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SYSTEM = os.environ.get('LE_APP_DIR') or next(
+    (d for d in (HERE, os.path.join(HERE, '..', 'lib', 'living-earth-himalaya'), '/usr/lib/living-earth-himalaya')
+     if os.path.isfile(os.path.join(d, 'livingearth', 'version.py'))), HERE)
+DATA = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'living-earth')
+TAG = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$')
+
+
+def parse(text):
+    m = TAG.match(text or '')
+    if not m:
+        return None
+    pre = {'alpha': 0, 'beta': 1, 'rc': 2}.get(m.group(4), 9)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), pre, int(m.group(5) or 0))
+
+
+def version_of(app_dir):
+    try:
+        with open(os.path.join(app_dir, 'livingearth', 'version.py')) as f:
+            m = re.search(r"VERSION = '([^']+)'", f.read())
+            return parse(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
+def state():
+    v = {}
+    try:
+        with open(os.path.join(DATA, 'state.ini')) as f:
+            for line in f:
+                k, _, x = line.strip().partition('=')
+                if k:
+                    v[k] = x
+    except OSError:
+        pass
+    return v
+
+
+def save_state(v):
+    try:
+        with open(os.path.join(DATA, 'state.ini.tmp'), 'w') as f:
+            f.write(''.join('%s=%s\n' % kv for kv in v.items() if kv[1]))
+        os.replace(os.path.join(DATA, 'state.ini.tmp'), os.path.join(DATA, 'state.ini'))
+    except OSError:
+        pass
+
+
+def newest():
+    """The newest copy not marked failed. A new version that was handed over to and has started twice without saying
+    it works (the app clears 'handover' once its page is up) is marked failed, and the one before starts instead."""
+    st = state()
+    if st.get('handover') and '--renderer' not in sys.argv:
+        tries = int(st.get('tries') or 0) + 1
+        if tries > 2:
+            st['failed'] = st['handover']
+            st['handover'] = st['tries'] = ''
+        else:
+            st['tries'] = str(tries)
+        save_state(st)
+    return pick(st.get('failed', ''))
+
+
+def pick(bad_one):
+    best_dir, best = SYSTEM, version_of(SYSTEM) or (0, 0, 0, 0, 0)
+    bad = {bad_one} if bad_one else set()
+    try:
+        names = os.listdir(DATA)
+    except OSError:
+        names = []
+    for n in names:
+        if not n.startswith('app-') or n.endswith('.new') or n[4:] in bad:
+            continue
+        d = os.path.join(DATA, n)
+        v = version_of(d)
+        if v and v > best and parse(n[4:]) == v:
+            best_dir, best = d, v
+    return best_dir
+
+
+def layer_shell(app_dir):
+    """gtk4-layer-shell must be loaded before Wayland's own library (its documentation says so for Python): the copy
+    this app carries, else the system's."""
+    machine = os.uname().machine
+    for p in (os.path.join(app_dir, 'lib', machine, 'libgtk4-layer-shell.so.0'),
+              os.path.join(SYSTEM, 'lib', machine, 'libgtk4-layer-shell.so.0'),
+              '/usr/lib/%s-linux-gnu/libgtk4-layer-shell.so.0' % machine, '/usr/lib64/libgtk4-layer-shell.so.0',
+              '/usr/lib/libgtk4-layer-shell.so.0'):
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def main():
+    app = newest()
+    env = dict(os.environ)
+    env['PYTHONPATH'] = app
+    env['LE_APP_DIR'] = app
+    desk = env.get('XDG_CURRENT_DESKTOP', '').lower()
+    wayland = env.get('XDG_SESSION_TYPE') == 'wayland' or bool(env.get('WAYLAND_DISPLAY'))
+    if wayland and 'gnome' not in desk.split(':') and 'ubuntu' not in desk.split(':') and '--renderer' not in sys.argv:
+        lib = layer_shell(app)
+        if lib and lib not in env.get('LD_PRELOAD', ''):
+            env['LD_PRELOAD'] = (lib + ' ' + env.get('LD_PRELOAD', '')).strip()
+    try:
+        import gi  # noqa: F401
+    except ImportError:
+        # the one thing the app can't ask for itself: its window needs it. The packages bring it; this is for copies
+        # put in by hand.
+        sys.stderr.write('Living Earth Himalaya needs PyGObject (python3-gi). Install it with your package manager, or '
+                         'run the installer again: https://khanrafaat.github.io/living-earth-himalaya-windows-live-'
+                         'wallpaper/install.sh\n')
+        for tool in (['notify-send', '-a', 'Living Earth Himalaya'], ['zenity', '--error', '--text'],
+                     ['kdialog', '--error']):
+            try:
+                os.spawnvp(os.P_WAIT, tool[0], tool + ['Living Earth Himalaya needs python3-gi (PyGObject). '
+                                                       'Run its installer again.'])
+                break
+            except OSError:
+                continue
+        return 1
+    os.execve(sys.executable, [sys.executable, '-m', 'livingearth'] + sys.argv[1:], env)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

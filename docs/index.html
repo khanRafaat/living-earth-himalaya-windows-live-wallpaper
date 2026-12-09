@@ -22,9 +22,9 @@
     "name": "Living Earth Himalaya",
     "description": "Free, open source live wallpaper for Windows: a real-time Himalayan panorama whose sun, moon, clouds, wind, rain and snow follow the real sky and your local weather.",
     "applicationCategory": "DesktopEnhancementApplication",
-    "operatingSystem": "Windows 11, Windows 10",
+    "operatingSystem": "Windows 11, Windows 10, Linux",
     "url": "https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/",
-    "downloadUrl": "https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.0.1/LivingEarthHimalaya-3.0.1.exe",
+    "downloadUrl": "https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/LivingEarthHimalaya-3.1.0.exe",
     "image": "https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/images/social-preview.jpg",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
@@ -55,6 +55,8 @@
     .btn.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
     .btn.main small { color: var(--accent-ink); }
     .note { color: var(--soft); font-size: .92rem; }
+    .downloads.linux { margin-top: 12px; }
+    code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .88em; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; overflow-wrap: anywhere; user-select: all; }
     .gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 20px; }
     .gallery .wide { grid-column: 1 / -1; }
     .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
@@ -84,15 +86,31 @@
       <a href="https://hits.sh/github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/"><img alt="Visitors" src="https://hits.sh/github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper.svg?label=visitors&color=f2b56b" height="20" referrerpolicy="no-referrer"></a>
     </p>
     <div class="downloads">
-      <a class="btn main" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.0.1/LivingEarthHimalaya-3.0.1.exe">Download for Windows<small>LivingEarthHimalaya-3.0.1.exe, about 2.5 MB</small></a>
+      <a class="btn main" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/LivingEarthHimalaya-3.1.0.exe">Download for Windows<small>LivingEarthHimalaya-3.1.0.exe, about 2.5 MB</small></a>
       <a class="btn" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/latest/download/LivingEarthHimalaya-Lively.zip">For Lively Wallpaper<small>Windows 10 and older Windows 11</small></a>
       <a class="btn" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/archive/refs/heads/main.zip">Full source code<small>Zip, MIT licence</small></a>
     </div>
+    <div class="downloads linux" id="linux-downloads">
+      <a class="btn" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya_3.1.0_all.deb">Linux: Ubuntu, Mint, Debian<small>living-earth-himalaya_3.1.0_all.deb</small></a>
+      <a class="btn" href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya-3.1.0-1.noarch.rpm">Linux: Fedora, openSUSE<small>living-earth-himalaya-3.1.0-1.noarch.rpm</small></a>
+    </div>
+    <p class="note linux">On any Linux, one line in a terminal installs it with everything it needs and opens it: <code>curl -fsSL https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/install.sh | sh</code></p>
     <p class="note">The exe needs Windows 11 version 24H2 or later. It is not code-signed, so Windows may show "Windows protected your PC": click <b>More info</b>, then <b>Run anyway</b>. The code is open on <a href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper">GitHub</a> if you want to read it or build it yourself.</p>
     <video class="hero" autoplay muted loop playsinline preload="auto" poster="images/cover.jpg" width="1920" height="540" aria-label="Living Earth Himalaya, a free live wallpaper for Windows, animated: sunrise on the Himalaya, snow falling on the tree in winter, banner clouds streaming from the peaks, a monsoon storm, and dusk with the first stars, village lights and headlights on the mountain road">
       <source src="images/cover.mp4" type="video/mp4">
       <img src="images/cover.gif" width="1920" height="540" alt="Living Earth Himalaya, a free live wallpaper for Windows, animated: sunrise on the Himalaya, snow falling on the tree in winter, banner clouds streaming from the peaks, a monsoon storm, and dusk with the first stars, village lights and headlights on the mountain road">
     </video>
+    <script>
+      // On Linux, the Linux downloads come first
+      (function () {
+        var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+        if (!/linux|x11/i.test(p) || /android/i.test(navigator.userAgent)) return;
+        var d = document.getElementById('linux-downloads'), first = document.querySelector('.downloads');
+        if (d && first && first !== d) first.parentNode.insertBefore(d, first);
+        var b = d && d.querySelector('.btn');
+        if (b) b.className = 'btn main';
+      })();
+    </script>
     <script>matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector('video.hero').pause();</script>
     <p class="note caption">A few hours of each season, sped up. On your desktop it all happens in real time, with your sky and your weather. To see a whole year in two minutes, right-click the tray icon and choose <b>Play the demo</b>.</p>
   </header>
@@ -130,11 +148,18 @@
     <h2>How to install</h2>
     <h3>Windows 11 version 24H2 or later</h3>
     <ol>
-      <li><a href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.0.1/LivingEarthHimalaya-3.0.1.exe">Download LivingEarthHimalaya-3.0.1.exe</a> and move it somewhere it can stay, such as your Documents folder.</li>
+      <li><a href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/LivingEarthHimalaya-3.1.0.exe">Download LivingEarthHimalaya-3.1.0.exe</a> and move it somewhere it can stay, such as your Documents folder.</li>
       <li>Double-click it. There is no installer and it does not need admin rights.</li>
       <li>Choose your location and options, then click <b>Set wallpaper</b>.</li>
     </ol>
     <p>The first start prepares the graphics and shapes the mountains, which can take a few minutes, or up to 15 on a slow graphics chip. The prepared graphics are kept, so later starts are much quicker.</p>
+    <h3>Linux</h3>
+    <ol>
+      <li>Download the <a href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya_3.1.0_all.deb">.deb</a> (Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin) or the <a href="https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.0/living-earth-himalaya-3.1.0-1.noarch.rpm">.rpm</a> (Fedora 40 or later, openSUSE Tumbleweed), and double-click it. Your software centre installs it and everything it needs after your password.</li>
+      <li>Or, on any Linux (Arch too), run this in a terminal: <code>curl -fsSL https://khanrafaat.github.io/living-earth-himalaya-windows-live-wallpaper/install.sh | sh</code></li>
+      <li>Open <b>Living Earth Himalaya</b> from your apps, choose your location and options, then click <b>Set wallpaper</b>. It starts by itself when you sign in, and updates itself.</li>
+    </ol>
+    <p>On GNOME (Ubuntu, Fedora) it goes behind your desktop icons and spans all your monitors as one view, through a small GNOME extension it adds; the first time, sign out and in once. On Sway and Hyprland it spans your monitors too. KDE Plasma, Xfce, MATE and Cinnamon draw their own background under the icons, so there you choose: the live scene with the desktop icons hidden while it runs, or your icons with the desktop picture showing the scene for the time of day. Anything else it needs that your system is missing, it installs itself, asking for your password.</p>
     <h3>Windows 10 and older Windows 11</h3>
     <p>Only on these versions, the free Lively Wallpaper app puts it behind your icons.</p>
     <ol>
@@ -146,6 +171,7 @@
     <h2>System requirements</h2>
     <table>
       <tr><th scope="row">Windows</th><td>Windows 11 version 24H2 or later for the app. Windows 10 and older Windows 11 through Lively Wallpaper.</td></tr>
+      <tr><th scope="row">Linux</th><td>Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Fedora 40 or later, openSUSE Tumbleweed, Arch, with GNOME, KDE Plasma, Cinnamon, Xfce, MATE, Sway or Hyprland. It draws through WebKitGTK, which the installers bring.</td></tr>
       <tr><th scope="row">Graphics</th><td>Any graphics chip with WebGL 2. A dedicated graphics card is not needed.</td></tr>
       <tr><th scope="row">Screens</th><td>One or two. Designed for 1920 × 1080 each (3840 × 1080 together). Other sizes adapt.</td></tr>
       <tr><th scope="row">Internet</th><td>Optional. Used for live weather and finding your location.</td></tr>
@@ -163,6 +189,8 @@
     <p>No. The exe sets the wallpaper by itself on Windows 11 version 24H2 or later, with nothing else to install. Lively is only for older versions of Windows.</p>
     <h3>Does it work with two monitors?</h3>
     <p>Yes. It was designed as one 3840 × 1080 panorama across two screens, and it also works on a single monitor. With a landscape screen beside a portrait one, the Windows app frames the scene on the main screen and carries the same view on across the other.</p>
+    <h3>Does it work on Linux?</h3>
+    <p>Yes, from version 3.1.0: the same wallpaper and the same settings as the Windows app. Download the .deb or the .rpm, or run the one-line installer, and click Set wallpaper. On GNOME it puts itself behind your icons across all your monitors; on KDE Plasma, Xfce, MATE and Cinnamon you choose between the live scene (icons hidden) and your icons with a desktop picture that follows the sun. It installs whatever else it needs by itself.</p>
     <h3>Does it work on Windows 10?</h3>
     <p>Use the Lively download with the free Lively Wallpaper app. The Windows app needs Windows 11 version 24H2 or later.</p>
     <h3>What does it send over the internet?</h3>
