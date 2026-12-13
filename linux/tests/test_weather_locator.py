@@ -38,6 +38,14 @@ class MetarTest(unittest.TestCase):
                          'FEW015 VV002')
         self.assertEqual(weather.visibility({'visib': '0.62'}), 1000)
 
+    def test_trend(self):
+        # 2026-12-13: fog at 13:30 with rain on the way, and it poured ten minutes later
+        self.assertEqual(weather.trend_of({'rawOb': 'METAR VGHS 130730Z 06006KT 0800 R14/1700N FG OVC004 20/19 Q1011 TEMPO RA'}),
+                         'TEMPO RA')
+        self.assertEqual(weather.trend_of({'rawOb': 'X 0700 FG BKN004 Q1012 BECMG 0800 FG RMK AO2='}), 'BECMG 0800 FG')
+        self.assertEqual(weather.trend_of({'rawOb': 'X 9999 NSC 19/17 Q1012'}), '')
+        self.assertEqual(weather.trend_of({}), '')
+
     def test_box(self):
         self.assertEqual(weather.box(23.71, 90.41), '23,89.5,24.5,91.5')
 

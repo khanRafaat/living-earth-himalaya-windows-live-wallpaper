@@ -2383,6 +2383,47 @@ test('a close airport that sees nothing falling stops the rain: 2026-11-22, 14:3
   assert.equal(LE.withWeatherApi(FORECAST_1118, { ...wapi, code: 1183, precip: 0.02 }, now).precip, 0.02, 'its words say rain: even a trace');
 });
 
+test('rain that begins, eases or stops after the airport report: 2026-12-13, Uttara', () => {
+  const { merge, targets } = airport();
+  const t1330 = Date.UTC(2026, 11, 13, 7, 30);
+  const t1400 = t1330 + 30 * 60e3;
+  const vghs = (t, wx, over = {}) => VGHS_1118(0, { t, temp: 20, dewp: 19, vis: 800, wx, ...over });
+  // 13:30 fog with rain on the way; Open-Meteo had showers for 13:45, and it poured from about 13:40
+  const pour = { ...FORECAST_1118, time: t1330 + 15 * 60e3, code: 81, cloud: 100, precip: 1.03, rain: 1.03 };
+  const now = t1330 + 24 * 60e3;
+  const a = merge(pour, vghs(t1330, 'FG', { trend: 'TEMPO RA' }), now);
+  assert.equal(a.code, 81, 'rain on the way and rain after the report: it rains');
+  assert.ok(targets(a).rain > 0.3, 'and the scene rains: ' + targets(a).rain);
+  assert.equal(merge(pour, vghs(t1330, 'FG'), now).code, 81, 'without the trend: real rain said after the report still rains');
+  assert.equal(merge(pour, vghs(t1330, 'FG', { trend: 'BECMG 0800 FG' }), now).code, 81, 'a trend of fog does not stop it either');
+  // the same rain said at the report's own time, or a trace after it, gives way to a fresh report that saw none
+  assert.equal(merge({ ...pour, time: t1330 }, vghs(t1330, 'FG'), now).precip, 0, 'said for the same time: dry');
+  assert.equal(merge({ ...pour, precip: 0.3, rain: 0.3 }, vghs(t1330, 'FG'), now).precip, 0, 'under 0.5 mm: dry');
+  assert.equal(merge({ ...pour, time: t1330 }, vghs(t1330, 'FG', { trend: 'TEMPO TSRA' }), now).code, 81, 'a storm on the way: it rains');
+  assert.equal(merge({ ...pour, time: t1330 }, vghs(t1330, 'FG', { trend: 'NOSIG' }), now).precip, 0, 'nothing on the way: dry');
+  // a report from the half hour before no longer says it is dry now
+  const old = merge({ ...pour, time: t1330 }, vghs(t1330, 'FG'), t1330 + 40 * 60e3);
+  assert.equal(old.code, 81, '40 minutes old');
+  // 14:30: the airport still RA, Open-Meteo drizzle since 14:15, and it drizzled
+  const drizzle = { ...FORECAST_1118, time: t1400 + 45 * 60e3, code: 53, cloud: 66, precip: 0.15, rain: 0.1 };
+  const b = merge(drizzle, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 47 * 60e3);
+  assert.equal(b.code, 53, 'the lighter rain said after the report');
+  assert.equal(b.precip, 0.15);
+  assert.ok(targets(b).rain < targets(merge({ ...drizzle, time: t1400 }, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 47 * 60e3)).rain);
+  assert.equal(merge({ ...drizzle, time: t1400 }, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 47 * 60e3).code, 63, 'said before the report: its RA');
+  assert.equal(merge({ ...drizzle, code: 65, precip: 3 }, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 47 * 60e3).code, 63, 'heavier after it: its RA');
+  // dry after the report: its rain ends 20 minutes on, not before
+  const dry = { ...drizzle, code: 3, precip: 0, rain: 0 };
+  assert.equal(merge(dry, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 40 * 60e3).code, 63, '10 minutes on: still its rain');
+  const ended = merge(dry, vghs(t1400 + 30 * 60e3, 'RA'), t1400 + 52 * 60e3);
+  assert.equal(ended.code, 3, '22 minutes on: dry');
+  assert.equal(targets(ended).rain, 0);
+  // a storm, and snow, stay as the airport says
+  assert.equal(merge(drizzle, vghs(t1400 + 30 * 60e3, 'TSRA'), t1400 + 47 * 60e3).code, 95);
+  assert.equal(merge({ ...dry, temp: -2 }, vghs(t1400 + 30 * 60e3, 'SN', { temp: -2, dewp: -3 }), t1400 + 55 * 60e3).code, 3, 'dry after it: snow ends too');
+  assert.equal(merge({ ...drizzle, temp: -2 }, vghs(t1400 + 30 * 60e3, 'SN', { temp: -2, dewp: -3 }), t1400 + 47 * 60e3).code, 73, 'drizzle is not lighter snow');
+});
+
 test("the weather service keeps the exe's report, and the scene fills the valleys with fog below the viewpoint", async () => {
   const { weather } = newWeather(async () => ok({}));
   const now = Date.now();
@@ -6277,7 +6318,9 @@ test("the close airport's sky groups decide the cloud: 2026-11-22 evening, FEW01
   assert.equal(rain.cloud, 100);
   // the Windows app sends the groups: read from the report's text up to its trend, CB and TCU kept
   const cs = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
-  assert.ok(cs.includes('", wx: " + Q(Wx) + ", sky: " + Q(Sky) + " }"') && cs.includes('Sky = Clip(SkyOf(d), 60),'));
+  assert.ok(cs.includes('", wx: " + Q(Wx) + ", sky: " + Q(Sky) + ", trend: " + Q(Trend) + " }"') && cs.includes('Sky = Clip(SkyOf(d), 60),'));
+  // and what it says is on the way (2026-12-13: FG with TEMPO RA at 13:30, pouring by 13:40)
+  assert.ok(cs.includes('Trend = Clip(TrendOf(d), 40),') && /if \(tok == "TEMPO" \|\| tok == "BECMG" \|\| tok == "NOSIG"\) on = true;/.test(cs));
 });
 
 test('held still while you work, the weather comes in at the pace it would with the desktop in sight', () => {

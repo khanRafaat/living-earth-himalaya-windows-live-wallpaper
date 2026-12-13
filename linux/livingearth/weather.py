@@ -54,22 +54,23 @@ def _hhmm(ms):
 
 class Observation:
     def __init__(self):
-        self.id = self.name = self.wx = self.sky = ''
+        self.id = self.name = self.wx = self.sky = self.trend = ''
         self.km = 0.0
         self.temp = self.dewp = self.vis = math.nan
         self.time = 0  # ms since 1970, UTC
 
     def js(self):
-        return '{ id: %s, name: %s, km: %s, t: %d, temp: %s, dewp: %s, vis: %s, wx: %s, sky: %s }' % (
+        return '{ id: %s, name: %s, km: %s, t: %d, temp: %s, dewp: %s, vis: %s, wx: %s, sky: %s, trend: %s }' % (
             Q(self.id), Q(self.name), fmt(round(self.km, 1), 4), self.time, _n(self.temp), _n(self.dewp), _n(self.vis),
-            Q(self.wx), Q(self.sky))
+            Q(self.wx), Q(self.sky), Q(self.trend))
 
     @property
     def text(self):
         vis = '?' if math.isnan(self.vis) else '10 km or more' if self.vis >= 9999 else '%d m' % round(self.vis)
-        return '%s %s km, %s, visibility %s%s%s%s' % (
+        return '%s %s km, %s, visibility %s%s%s%s%s' % (
             self.id, fmt(self.km, 1), _hhmm(self.time), vis, ', ' + self.wx if self.wx else '',
-            ', ' + self.sky if self.sky else '', '' if math.isnan(self.temp) else ', %d °C' % round(self.temp))
+            ', ' + self.sky if self.sky else '', '' if math.isnan(self.temp) else ', %d °C' % round(self.temp),
+            ', ' + self.trend if self.trend else '')
 
 
 def box(lat, lon):
@@ -128,6 +129,19 @@ def sky_of(d):
     return ' '.join(groups)
 
 
+def trend_of(d):
+    """What a report says is on the way: its text from the first TEMPO, BECMG or NOSIG up to RMK ('TEMPO RA')."""
+    parts, on = [], False
+    for tok in (_str(d, 'rawOb') if d else '').split():
+        if tok == 'RMK':
+            break
+        if tok in ('TEMPO', 'BECMG', 'NOSIG'):
+            on = True
+        if on:
+            parts.append(tok.rstrip('='))
+    return ' '.join(parts)
+
+
 def visibility(d):
     """Metres; the site gives statute miles, and '6+' or '10+' for the clearest (9999 here)."""
     v = d.get('visib') if isinstance(d, dict) else None
@@ -173,7 +187,7 @@ def pick_metar(text, lat, lon, now_ms=None):
         o = Observation()
         o.id, o.name, o.km, o.time = sid[:8], _str(d, 'name')[:60], k, ms
         o.temp, o.dewp, o.vis = _num(d, 'temp'), _num(d, 'dewp'), visibility(d)
-        o.wx, o.sky = _str(d, 'wxString')[:40], sky_of(d)[:60]
+        o.wx, o.sky, o.trend = _str(d, 'wxString')[:40], sky_of(d)[:60], trend_of(d)[:40]
         best = o
     return best
 

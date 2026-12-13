@@ -1190,15 +1190,16 @@ namespace LivingEarth
         {
             public string Id = "", Name = "", Wx = "";
             public string Sky = ""; // the sky groups as METAR writes them: "FEW015 SCT100", "BKN008CB", "VV002", "CAVOK", ...
+            public string Trend = ""; // what it says is on the way: "TEMPO RA", "BECMG 0800 FG", "NOSIG", ...
             public double Km, Temp = double.NaN, Dewp = double.NaN, Vis = double.NaN; // Vis in metres, 9999 for 10 km or more
             public long Time; // when it was observed, ms since 1970 (UTC)
 
-            /// <summary>For state.js: { id, name, km, t, temp, dewp, vis, wx, sky }.</summary>
+            /// <summary>For state.js: { id, name, km, t, temp, dewp, vis, wx, sky, trend }.</summary>
             public string Js()
             {
                 return "{ id: " + Q(Id) + ", name: " + Q(Name) + ", km: " + Locator.F(Math.Round(Km, 1)) +
                        ", t: " + Time.ToString(CultureInfo.InvariantCulture) + ", temp: " + Num(Temp) + ", dewp: " + Num(Dewp) +
-                       ", vis: " + Num(Vis) + ", wx: " + Q(Wx) + ", sky: " + Q(Sky) + " }";
+                       ", vis: " + Num(Vis) + ", wx: " + Q(Wx) + ", sky: " + Q(Sky) + ", trend: " + Q(Trend) + " }";
             }
 
             public string Text
@@ -1209,7 +1210,8 @@ namespace LivingEarth
                            new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(Time).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) +
                            ", visibility " + (double.IsNaN(Vis) ? "?" : Vis >= 9999 ? "10 km or more" : Vis.ToString("0", CultureInfo.InvariantCulture) + " m") +
                            (Wx.Length > 0 ? ", " + Wx : "") + (Sky.Length > 0 ? ", " + Sky : "") +
-                           (double.IsNaN(Temp) ? "" : ", " + Temp.ToString("0", CultureInfo.InvariantCulture) + " °C");
+                           (double.IsNaN(Temp) ? "" : ", " + Temp.ToString("0", CultureInfo.InvariantCulture) + " °C") +
+                           (Trend.Length > 0 ? ", " + Trend : "");
                 }
             }
 
@@ -1288,6 +1290,7 @@ namespace LivingEarth
                     Vis = Visibility(d),
                     Wx = Clip(Str(d, "wxString"), 40),
                     Sky = Clip(SkyOf(d), 60),
+                    Trend = Clip(TrendOf(d), 40),
                 };
             }
             return best;
@@ -1341,6 +1344,25 @@ namespace LivingEarth
                 if (cover == "CAVOK" || cover == "CLR" || cover == "SKC") groups.Add(cover);
             }
             return string.Join(" ", groups);
+        }
+
+        /// <summary>
+        /// What a report says is on the way: its text from the first TEMPO, BECMG or NOSIG up to RMK, e.g. "TEMPO RA" or
+        /// "BECMG 0800 FG"; "" when it gives none. The page lets rain on the way stand over a report that saw none fall yet
+        /// (weather.js): on 2026-12-13 Dhaka said FG with TEMPO RA at 13:30, and it was pouring by 13:40.
+        /// </summary>
+        public static string TrendOf(Dictionary<string, object> d)
+        {
+            string raw = d == null ? "" : Str(d, "rawOb");
+            var parts = new List<string>();
+            bool on = false;
+            foreach (string tok in raw.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (tok == "RMK") break;
+                if (tok == "TEMPO" || tok == "BECMG" || tok == "NOSIG") on = true;
+                if (on) parts.Add(tok.TrimEnd('='));
+            }
+            return string.Join(" ", parts);
         }
 
         /// <summary>

@@ -293,7 +293,7 @@
     /**
      * The nearest airport's report, handed over by the Windows app (host.js), or null. Returns whether it changed.
      * { id, name, km, t (ms), temp, dewp (°C), vis (m), wx (METAR weather, e.g. "BR" or "-RA BR"), sky (its sky groups,
-     *   e.g. "FEW015 SCT100") }
+     *   e.g. "FEW015 SCT100"), trend (its TEMPO and BECMG groups, e.g. "TEMPO RA"; '' or missing when it gives none) }
      */
     setObservation(obs) {
       const ok = obs && typeof obs === 'object' && typeof obs.t === 'number' && typeof obs.km === 'number' && isFinite(obs.t + obs.km);
@@ -454,7 +454,29 @@
    */
   const CLOSE_KM = 15; // a shower that misses an airport this close most likely misses here too, and its sky is ours
   const FRESH_MINUTES = 60; // older than that, rain may have begun since
+  // Its "nothing falls" counts for one report's time only: an airport reports every half hour, so rain that began since
+  // is not in it. On 2026-12-13 Dhaka airport said FG at 13:30 and RA at 14:00; it poured in Uttara from about 13:40, and
+  // Open-Meteo had 1.03 mm for 13:45, but the 13:30 report kept the scene dry until 14:09.
+  const DRY_MINUTES = 35;
+  const REAL_RAIN_MM = 0.5; // in a quarter of an hour: real rain, five times the trace that drew rain on 2026-11-22
+  // how hard rain falls, by its weather code: drizzle and light rain, moderate, heavy (snow and storms are not ranked)
+  const RAIN_RANK = { 51: 0, 53: 0, 55: 0, 56: 0, 57: 0, 61: 0, 66: 0, 80: 0, 63: 1, 81: 1, 65: 2, 67: 2, 82: 2 };
   const FALLING = ['DZ', 'RA', 'SN', 'SG', 'IC', 'PL', 'GR', 'GS', 'UP']; // METAR's drizzle, rain, snow, ice, hail, unknown
+  /** Whether a report's trend (its TEMPO and BECMG groups, e.g. "TEMPO RA") says rain, snow or a storm is on the way. */
+  const trendFalls = (trend) =>
+    String(trend || '')
+      .toUpperCase()
+      .split(/\s+/)
+      .some((g) => {
+        g = g.replace(/^[-+]/, '');
+        if (!g || g.startsWith('VC') || /^(TEMPO|BECMG|FM\d*|TL\d*|AT\d*|NSW)$/.test(g)) return false;
+        const d = /^(MI|BC|PR|DR|BL|SH|TS|FZ)/.exec(g);
+        if (d && d[1] === 'TS') return true;
+        if (d && (d[1] === 'BL' || d[1] === 'DR')) return false;
+        if (d) g = g.slice(2);
+        for (let i = 0; i + 1 < g.length; i += 2) if (FALLING.includes(g.slice(i, i + 2))) return true;
+        return false;
+      });
   LE.withObservation = function (rec, obs, nowMs = Date.now()) {
     if (!rec || !obs) return rec;
     const age = nowMs - obs.t;
@@ -482,10 +504,15 @@
         if (p === 'FG' && d && /MI|BC|PR/.test(d[1])) thin = true;
       }
     }
-    // nothing falling at a close airport just now: no rain or snow here, whatever the forecast or WeatherAPI said
+    // nothing falling at a close airport just now: no rain or snow here, whatever the forecast or WeatherAPI said.
+    // Unless the report is from the half hour before, says rain is on the way (TEMPO RA), or real rain was measured or
+    // modelled after it was taken: then the rain may well have begun since.
     const wasFalling = (rec.code ?? 0) >= 50 || rec.precip > 0 || rec.rain > 0 || rec.snowfall > 0;
     const close = obs.km <= CLOSE_KM && age < FRESH_MINUTES * 60e3;
-    if (wasFalling && close && !thunder && !FALLING.some((p) => seen.has(p))) {
+    const recAt = rec.wapi && num(rec.wapi.t) ? rec.wapi.t : rec.time; // when the rain under it was said
+    const rainSince = num(recAt) && recAt > obs.t && Math.max(rec.precip || 0, rec.rain || 0, rec.snowfall || 0) >= REAL_RAIN_MM;
+    const dryNow = age < DRY_MINUTES * 60e3 && !trendFalls(obs.trend) && !rainSince;
+    if (wasFalling && close && dryNow && !thunder && !FALLING.some((p) => seen.has(p))) {
       for (const k of ['precip', 'rain', 'snowfall']) if (out[k]) out[k] = 0;
       if ((rec.code ?? 0) >= 50) {
         out.code = codeFromCloud(rec.cloud);
@@ -494,7 +521,18 @@
     }
     // Rain, snow or a storm at a close airport just now is what falls here, as heavy as it says, whatever the forecast
     // or WeatherAPI guessed. (Before 3.1.2 its report could only stop rain a forecast had, never start one it missed.)
-    const fell = close ? LE.codeFromMetar(obs.wx) : null;
+    let fell = close ? LE.codeFromMetar(obs.wx) : null;
+    // Rain eases and stops between reports too. On 2026-12-13 the 14:30 report still said RA while it drizzled in Uttara,
+    // as Open-Meteo had it for 14:15 on (0.15 mm): rain said after the report that is lighter than its rain is what falls
+    // now, and nothing said falling for 20 minutes after it ends its rain. A storm, and snow, stay as it says.
+    if (fell && fell.code < 95 && num(recAt) && recAt > obs.t) {
+      const rc = rec.code ?? 0;
+      if (rc < 50 && Math.max(rec.precip || 0, rec.rain || 0, rec.snowfall || 0) < WAPI_TRACE_MM) {
+        if (age >= 20 * 60e3) fell = null;
+      } else if (RAIN_RANK[rc] !== undefined && RAIN_RANK[fell.code] !== undefined && RAIN_RANK[rc] < RAIN_RANK[fell.code]) {
+        fell = null; // the lighter rain under it stands
+      }
+    }
     if (fell) {
       out.code = fell.code;
       const cap = [1, 4, Infinity][fell.strength];
