@@ -127,12 +127,15 @@
 
     // Weather codes describe total cloud, high cloud included. So with layer data their lower limits
     // can't apply to the deck: "overcast" under thin high cloud must not draw a heavy low overcast.
-    // The test panel's cloud slider means the number itself.
+    // The test panel's cloud slider means the number itself. A fog code says nothing about the sky, so in fog the sky
+    // is what the cloud says: on 2026-12-13 at 11:30 Dhaka airport gave FG, 690 m, BKN004, 90 % cloud, and the scene
+    // drew broken white cloud in a blue sky ("on real weather sky is not clear").
+    const sky = isFog && rec.cloud != null ? (rec.cloud >= 88 ? 3 : rec.cloud >= 50 ? 2 : rec.cloud >= 15 ? 1 : 0) : c;
     if (rec.exactCloud) cover = deck;
-    else if (c === 0) cover = Math.min(cover, 0.12);
-    else if (c === 1) cover = layered ? Math.min(cover, 0.35) : clamp(cover, 0.12, 0.35);
-    else if (c === 2) cover = layered ? Math.min(cover, 0.62) : clamp(cover, 0.3, 0.62);
-    else if (c === 3) cover = Math.max(cover, layered ? 0.9 * smooth(0.35, 0.75, deck) : 0.9);
+    else if (sky === 0) cover = Math.min(cover, 0.12);
+    else if (sky === 1) cover = layered ? Math.min(cover, 0.35) : clamp(cover, 0.12, 0.35);
+    else if (sky === 2) cover = layered ? Math.min(cover, 0.62) : clamp(cover, 0.3, 0.62);
+    else if (sky === 3) cover = Math.max(cover, layered ? 0.9 * smooth(0.35, 0.75, deck) : 0.9);
     if (precipI > 0) cover = Math.max(cover, 0.85 + 0.15 * precipI);
 
     // Thick fog, reported as fog with a visibility of a few hundred metres, is not a sea of fog below the viewpoint:
@@ -145,7 +148,7 @@
     const dense = realFog ? smooth(900, 200, vis) : 0;
     cover = Math.max(cover, 0.92 * dense);
 
-    const overcast = Math.max(smooth(0.72, 1.0, cover) * (c >= 3 || precipI > 0 ? 1 : 0.55), 0.92 * dense);
+    const overcast = Math.max(smooth(0.72, 1.0, cover) * (sky >= 3 || precipI > 0 ? 1 : 0.55), 0.92 * dense);
     const wetCloud = Math.max(rain, snow * 0.7);
 
     // Valley mist from humidity. Every target here comes from the data alone, so the weather on

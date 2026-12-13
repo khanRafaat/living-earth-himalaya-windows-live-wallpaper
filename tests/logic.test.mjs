@@ -2586,7 +2586,8 @@ test("thick fog the airport calls fog puts the viewpoint in it: grey all round, 
   // fog at 1 km is still the sea of fog below, as the mist of 2026-11-18 is
   const thin = targets(fg(1000));
   assert.ok(thin.fog >= 0.8 && thin.fogTop < cam - 0.2, `FG at 1 km: below the viewpoint, top ${thin.fogTop} km`);
-  assert.ok(thin.overcast < 0.3, `and the sky stays open: overcast ${thin.overcast}`);
+  const thinOpen = targets(fg(1000, { sky: 'SKC' }));
+  assert.ok(thinOpen.overcast < 0.3, `and with no cloud over it the sky stays open: overcast ${thinOpen.overcast}`);
   const mist = targets(fg(150, { wx: 'BR' }));
   assert.ok(mist.fogTop < cam - 0.2, `mist is never over the viewpoint: top ${mist.fogTop} km`);
   // the fog climbs over the viewpoint and the sky closes as the visibility falls, with no steps
@@ -2597,6 +2598,25 @@ test("thick fog the airport calls fog puts the viewpoint in it: grey all round, 
     assert.ok(w.overcast >= last.overcast - 1e-9 && w.overcast - last.overcast < 0.06, `overcast ${last.overcast} to ${w.overcast} at ${vis} m`);
     last = w;
   }
+});
+
+test("in fog the sky is what the cloud says: 90 % under the fog is a grey overcast, a clear sky over the fog stays open", () => {
+  // 2026-12-13, 11:30 in Uttara: FG at 690 m under BKN004, 90 % cloud; the scene drew white cloud in a blue sky
+  const FORECAST_1213 = { code: 51, cloud: 100, cloudLow: 100, cloudMid: 61, cloudHigh: 58, humidity: 87, visibility: 3700, windSpeed: 4, windDir: 320, precip: 0.1, temp: 20.5, source: 'live' };
+  const { merge, targets } = airport();
+  const now = Date.now();
+  const at = (vis, sky) => merge(FORECAST_1213, VGHS_1118(now, { temp: 22, dewp: 21, vis, wx: 'FG', sky }), now);
+  const noon = at(690, 'BKN004');
+  assert.equal(noon.code, 45);
+  assert.ok(noon.cloud >= 88, 'the cloud: ' + noon.cloud);
+  const w = targets(noon);
+  assert.ok(w.overcast > 0.6 && w.coverage >= 0.85, `a grey sky: overcast ${w.overcast}, cover ${w.coverage}`);
+  // a fog sea under a clear sky, where the airport sees no cloud over its fog
+  const open = targets(at(690, 'SKC'));
+  assert.ok(open.overcast < 0.25 && open.coverage < 0.25, `open: overcast ${open.overcast}, cover ${open.coverage}`);
+  // and the preview's fog (30 % cloud) is still the sea of fog under an open sky
+  const { LE } = airport();
+  assert.ok(targets(LE.weatherPresets.fog).overcast < 0.2);
 });
 
 test("what falls at the airport is a weather code: rain, drizzle, snow, showers, freezing rain, hail and storms, as light or heavy as it says", () => {
