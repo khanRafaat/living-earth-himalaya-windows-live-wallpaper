@@ -130,7 +130,9 @@
     // The test panel's cloud slider means the number itself. A fog code says nothing about the sky, so in fog the sky
     // is what the cloud says: on 2026-12-13 at 11:30 Dhaka airport gave FG, 690 m, BKN004, 90 % cloud, and the scene
     // drew broken white cloud in a blue sky ("on real weather sky is not clear").
-    const sky = isFog && rec.cloud != null ? (rec.cloud >= 88 ? 3 : rec.cloud >= 50 ? 2 : rec.cloud >= 15 ? 1 : 0) : c;
+    // A broken or overcast layer low in the fog (the airport's BKN004) is the fog's own grey ceiling, closed whatever
+    // the high cloud adds: at 12:00 that day the total was 87 %, under the 88 % of "overcast", and the sky stayed blue.
+    const sky = isFog && rec.cloud != null ? (rec.cloud >= 88 || rec.cloudLow >= 50 ? 3 : rec.cloud >= 50 ? 2 : rec.cloud >= 15 ? 1 : 0) : c;
     if (rec.exactCloud) cover = deck;
     else if (sky === 0) cover = Math.min(cover, 0.12);
     else if (sky === 1) cover = layered ? Math.min(cover, 0.35) : clamp(cover, 0.12, 0.35);

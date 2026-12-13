@@ -21,7 +21,7 @@ You do not need Lively, Wallpaper Engine, Steam, an installer, admin rights or a
 
 ## Download and set your wallpaper
 
-### **[Download LivingEarthHimalaya-3.1.3.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.3/LivingEarthHimalaya-3.1.3.exe)**
+### **[Download LivingEarthHimalaya-3.1.4.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.4/LivingEarthHimalaya-3.1.4.exe)**
 
 About 2.4 MB. For Windows 11 version 24H2 or later.
 
@@ -39,8 +39,8 @@ The mountains now sit behind your desktop icons like a normal wallpaper, with a 
 
 The same wallpaper, with the same settings as the Windows app, for Linux:
 
-- **Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin:** [download the .deb](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.3/living-earth-himalaya_3.1.3_all.deb) and double-click it.
-- **Fedora 40 or later, openSUSE Tumbleweed:** [download the .rpm](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.3/living-earth-himalaya-3.1.3-1.noarch.rpm) and double-click it.
+- **Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin:** [download the .deb](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.4/living-earth-himalaya_3.1.4_all.deb) and double-click it.
+- **Fedora 40 or later, openSUSE Tumbleweed:** [download the .rpm](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.4/living-earth-himalaya-3.1.4-1.noarch.rpm) and double-click it.
 - **Any Linux, Arch too:** run this in a terminal. It installs the right package and opens the app:
 
   ```sh
@@ -199,7 +199,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 ## Frequently asked questions
 
 ### How do I get a live wallpaper on Windows 11?
-On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.1.3.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
+On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.1.4.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
 
 ### Do I need Lively or Wallpaper Engine?
 No. The exe sets the wallpaper by itself on Windows 11 version 24H2 or later, with nothing else to install. Lively is only for older versions of Windows.

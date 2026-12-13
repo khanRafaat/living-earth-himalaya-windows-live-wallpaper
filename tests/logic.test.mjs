@@ -2611,6 +2611,13 @@ test("in fog the sky is what the cloud says: 90 % under the fog is a grey overca
   assert.ok(noon.cloud >= 88, 'the cloud: ' + noon.cloud);
   const w = targets(noon);
   assert.ok(w.overcast > 0.6 && w.coverage >= 0.85, `a grey sky: overcast ${w.overcast}, cover ${w.coverage}`);
+  // at 12:00 the forecast's high cloud fell to 49 %, the total to 87 %, under "overcast": the low layer still closes it
+  const lower = merge({ ...FORECAST_1213, cloudHigh: 49 }, VGHS_1118(now, { temp: 22, dewp: 21, vis: 690, wx: 'FG', sky: 'BKN004' }), now);
+  assert.ok(lower.cloud < 88, 'the total: ' + lower.cloud);
+  const wl = targets(lower);
+  assert.ok(wl.overcast > 0.6 && wl.coverage >= 0.85, `still grey: overcast ${wl.overcast}, cover ${wl.coverage}`);
+  // scattered cloud over the fog leaves gaps
+  assert.ok(targets(at(690, 'SCT004')).overcast < 0.4, 'SCT004: not closed');
   // a fog sea under a clear sky, where the airport sees no cloud over its fog
   const open = targets(at(690, 'SKC'));
   assert.ok(open.overcast < 0.25 && open.coverage < 0.25, `open: overcast ${open.overcast}, cover ${open.coverage}`);
