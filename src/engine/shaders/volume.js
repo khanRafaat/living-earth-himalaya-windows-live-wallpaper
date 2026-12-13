@@ -334,7 +334,12 @@ void main() {
   float t = texelFetch(uG0, fci, 0).z;
   vec3 rd = cameraRay(fcf);
   float tEnd = t < 0.0 ? 1e5 : t;
-  float jit = fract(52.9829189 * fract(dot(vec2(vc) + uFrame * vec2(5.588238, 3.17), vec2(0.06711056, 0.00583715))));
+  // Where along its steps each pixel samples: its own random start, moved on by the golden ratio every frame, so a few
+  // frames together fill the steps evenly. The interleaved gradient noise used before has a diagonal grain, and at this
+  // pass's low resolution it showed as fine diagonal lines over grey cloud and fog (the user's screenshot, 2026-12-13).
+  vec3 jp = fract(vec3(vc.xyx) * 0.1031);
+  jp += dot(jp, jp.yzx + 33.33);
+  float jit = fract(fract((jp.x + jp.y) * jp.z) + uFrame * 0.6180339887);
 
   vec3 skyZen = skyLUT(vec3(0.0, 1.0, 0.0));
   vec3 skyHor = skyLUT(normalize(vec3(rd.x, 0.06, rd.z)));
@@ -472,17 +477,31 @@ void main() {
 
       float top = max(uMistTop, uFog > 0.005 ? uFogTop : 0.0);
       vec2 seg = slab(uCamPos.y, rd.y, uMistBottom - 1.0, top);
-      seg.y = min(seg.y, min(tEnd, 75.0));
+      // From inside thick fog (3.1.1) the march starts at the eye. Spread evenly over up to 75 km, its few steps were
+      // kilometres of fog each, and the jitter between them drew fine diagonal lines over the whole sky (the user's
+      // screenshot, 2026-12-13). So in there: more steps, close together near the eye and wider further off, and no
+      // further than 20 km, past which the fog hides everything.
+      bool inFog = uFog > 0.005 && uCamPos.y < top && seg.x <= 0.0;
+      seg.y = min(seg.y, min(tEnd, inFog ? 20.0 : 75.0));
       if (uMist <= 0.005 && uFog <= 0.005) seg = vec2(0.0);
-      float dt = (seg.y - seg.x) / float(uMistSteps);
+      int mistN = inFog ? max(uMistSteps, 6) : uMistSteps;
+      float fN = float(mistN);
+      float dt = (seg.y - seg.x) / fN;
       // Early and late in the day the valleys lie in the shade of the ridges round them: the sun reaches the mist
       // only above a line that sinks as it climbs (ridges about 3.2 km high, 5 km off), and all of it by mid-morning.
       // Lit in full from sunrise, the small pools of mist in the valleys shone as flat white wedges against the dark
       // slopes and looked pasted on.
       float shadeLine = 3.2 - 5.0 * uSunDir.y / max(sqrt(1.0 - uSunDir.y * uSunDir.y), 0.05);
       for (int i = 0; i < 16; i++) {
-        if (i >= uMistSteps || seg.y <= seg.x) break;
+        if (i >= mistN || seg.y <= seg.x) break;
         float s = seg.x + (float(i) + jit) * dt;
+        float dts = dt;
+        if (inFog) {
+          float len = seg.y - seg.x;
+          float u = (float(i) + jit) / fN;
+          s = seg.x + len * u * u;
+          dts = len * (2.0 * float(i) + 1.0) / (fN * fN);
+        }
         vec3 p = uCamPos + rd * s;
         float sig = mistDensity(p);
         if (sig < 1e-4) continue;
@@ -501,7 +520,7 @@ void main() {
         vec3 Sc = (direct * underCloud + amb) * 0.92;
         float air = 1.0 - exp(-s * uAirExt);
         Sc = mix(Sc, mistHor, air * 0.75);
-        float Ti = exp(-sig * dt);
+        float Ti = exp(-sig * dts);
         L += T * Sc * (1.0 - Ti);
         T *= Ti;
         if (T < 0.01) break;

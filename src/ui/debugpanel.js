@@ -384,7 +384,7 @@
           rows: [
             {
               label: 'Weather',
-              stops: [['Real', 'real'], ['Clear', 'clear'], ['Partly cloudy', 'partly'], ['Overcast', 'overcast'], ['Rain', 'rain'], ['Heavy rain', 'heavyrain'], ['Storm', 'storm'], ['Fog', 'fog'], ['Snow', 'snow'], ['No data', 'none']],
+              stops: [['Real', 'real'], ['Clear', 'clear'], ['Partly cloudy', 'partly'], ['Overcast', 'overcast'], ['Rain', 'rain'], ['Heavy rain', 'heavyrain'], ['Storm', 'storm'], ['Fog', 'fog'], ['Thick fog', 'thickfog'], ['Snow', 'snow'], ['Drizzle', 'drizzle'], ['Mist', 'mist'], ['Haze', 'haze'], ['Dust', 'dust'], ['No data', 'none']],
               get: () => this.preset,
               set: (v) => {
                 this.preset = v;

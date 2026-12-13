@@ -33,8 +33,14 @@
     rain: { code: 63, cloud: 100, cloudHigh: 80, humidity: 93, visibility: 6000, windSpeed: 16, windDir: 160, precip: 2.5, temp: 23 },
     heavyrain: { code: 65, cloud: 100, cloudHigh: 90, humidity: 97, visibility: 2500, windSpeed: 24, windDir: 150, precip: 9, temp: 22 },
     storm: { code: 95, cloud: 100, cloudHigh: 90, humidity: 94, visibility: 4000, windSpeed: 32, windDir: 140, precip: 6, temp: 25 },
-    fog: { code: 45, cloud: 30, cloudHigh: 10, humidity: 99, visibility: 350, windSpeed: 3, windDir: 30, precip: 0, temp: 15 },
+    fog: { code: 45, cloud: 30, cloudHigh: 10, humidity: 99, visibility: 900, windSpeed: 3, windDir: 30, precip: 0, temp: 15 }, // a sea of fog below
+    thickfog: { code: 45, cloud: 90, cloudLow: 75, cloudMid: 0, cloudHigh: 50, humidity: 97, visibility: 150, windSpeed: 4, windDir: 320, precip: 0, temp: 20 }, // in it (Dhaka, 2026-12-13)
     snow: { code: 73, cloud: 100, cloudHigh: 70, humidity: 90, visibility: 4000, windSpeed: 12, windDir: 320, precip: 1.5, snowfall: 1.2, temp: -3 },
+    // what real weather can also bring (3.1.2): thick fog round the viewpoint (above), a grey drizzle, a morning mist, a winter haze over a town, a dust storm
+    drizzle: { code: 53, cloud: 100, cloudLow: 95, cloudMid: 40, cloudHigh: 30, humidity: 95, visibility: 5000, windSpeed: 9, windDir: 200, precip: 0.3, temp: 18 },
+    mist: { code: 2, cloud: 40, cloudHigh: 20, humidity: 92, visibility: 1500, windSpeed: 4, windDir: 330, precip: 0, temp: 17, obscured: 'mist' },
+    haze: { code: 1, cloud: 20, cloudHigh: 20, humidity: 60, visibility: 3000, windSpeed: 6, windDir: 320, precip: 0, temp: 24, obscured: 'haze', pm25: 110 },
+    dust: { code: 1, cloud: 15, cloudHigh: 10, humidity: 25, visibility: 1500, windSpeed: 35, windDir: 290, gusts: 60, precip: 0, temp: 33, obscured: 'dust' },
   };
 
   /** East/north vector (km/h) of a wind reported as the direction it blows *from*. */
@@ -114,7 +120,8 @@
     if (storm) precipI = Math.max(precipI, 0.75);
     if (precip > 0.05) precipI = Math.max(precipI, clamp(precip / 7, 0.12, 0.95));
 
-    const isSnow = snowCode || (precipI > 0 && temp < 0.5 && !rainCode);
+    // freezing drizzle and freezing rain fall as liquid drops below 0 °C: only an amount with no kind falls as snow
+    const isSnow = snowCode || (precipI > 0 && temp < 0.5 && !rainCode && !drizzle);
     const rain = isSnow ? 0 : precipI;
     const snow = isSnow ? Math.max(precipI, 0.3) : 0;
 
@@ -159,10 +166,13 @@
 
     // Smog, from the fine particles in the air when WeatherAPI.com gives them (PM2.5, µg/m³): it lies in the valleys,
     // thicker and browner the dirtier the air. A winter morning in Dhaka has about 100; clean mountain air under 10.
-    const smog = rec.pm25 != null ? smooth(12, 150, rec.pm25) : 0;
+    // Dust, sand or smoke the airport reports tint the air the same brown, the thicker the shorter the visibility.
+    const smog = Math.max(rec.pm25 != null ? smooth(12, 150, rec.pm25) : 0, ob === 'dust' || ob === 'smoke' ? 0.3 + 0.6 * smooth(8000, 1000, vis) : 0);
 
     // sky haze (Mie density multiplier) and the denser haze that layers the valleys
-    const haze = 1.3 + 2.2 * smooth(12000, 2500, vis) * (1 - fogN) + 2.0 * wetCloud + 0.8 * smooth(70, 98, hum) + 0.6 * smog + 3 * dense;
+    // a dust or sand storm, or smoke, fills the whole air, not only the valleys: the peaks fade and the sky dulls
+    const grit = ob === 'dust' || ob === 'smoke' ? smooth(8000, 1000, vis) : 0;
+    const haze = 1.3 + 2.2 * smooth(12000, 2500, vis) * (1 - fogN) + 2.0 * wetCloud + 0.8 * smooth(70, 98, hum) + 0.6 * smog + 3 * dense + 3.5 * grit;
     const valleyHaze = 5 + 8 * smooth(15000, 3000, vis) * (1 - fogN) + 6 * wetCloud + 4 * smooth(65, 98, hum) + 6 * smog * (1 - fogN);
     const winds = cloudWinds(rec);
     // Banner clouds on the high peaks (volume.js): they need moist air and a steady wind up there to carry it past the

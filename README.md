@@ -21,7 +21,7 @@ You do not need Lively, Wallpaper Engine, Steam, an installer, admin rights or a
 
 ## Download and set your wallpaper
 
-### **[Download LivingEarthHimalaya-3.1.1.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.1/LivingEarthHimalaya-3.1.1.exe)**
+### **[Download LivingEarthHimalaya-3.1.2.exe](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.2/LivingEarthHimalaya-3.1.2.exe)**
 
 About 2.4 MB. For Windows 11 version 24H2 or later.
 
@@ -39,8 +39,8 @@ The mountains now sit behind your desktop icons like a normal wallpaper, with a 
 
 The same wallpaper, with the same settings as the Windows app, for Linux:
 
-- **Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin:** [download the .deb](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.1/living-earth-himalaya_3.1.1_all.deb) and double-click it.
-- **Fedora 40 or later, openSUSE Tumbleweed:** [download the .rpm](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.1/living-earth-himalaya-3.1.1-1.noarch.rpm) and double-click it.
+- **Ubuntu 24.04 or later, Linux Mint 22, Debian 13, Pop!_OS, Zorin:** [download the .deb](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.2/living-earth-himalaya_3.1.2_all.deb) and double-click it.
+- **Fedora 40 or later, openSUSE Tumbleweed:** [download the .rpm](https://github.com/khanRafaat/living-earth-himalaya-windows-live-wallpaper/releases/download/v3.1.2/living-earth-himalaya-3.1.2-1.noarch.rpm) and double-click it.
 - **Any Linux, Arch too:** run this in a terminal. It installs the right package and opens the app:
 
   ```sh
@@ -86,7 +86,7 @@ The settings window has four tabs: **Place and mode** (location, wallpaper mode)
 | Draw with | **Automatic** looks at your PC: a graphics card draws at full speed; graphics built into the processor (such as Intel UHD) get at most a quarter of the chip's time, so the desktop and your apps stay smooth; with no graphics chip, the processor draws. **Graphics chip (GPU)** always uses the graphics chip, with up to half its time. **Processor (CPU)** leaves the graphics chip free: the picture is softer, the clouds change more slowly, it uses at most a quarter of the processor, and the first picture takes longer after each start. |
 | Start with Windows | Starts the wallpaper when you sign in, with no window to click through. |
 | Update automatically | Twice a day it looks on GitHub for a new version. A new one is downloaded, checked against the SHA-256 that GitHub gives for it, and put in while the PC is locked, after 20 minutes without use, or at the next sign-in. It takes the place of the old exe, so Start with Windows keeps working. Turn it off to update by hand. |
-| Airport weather | Every 10 minutes, and with each weather update, the app reads what the nearest airport (within 60 km) reports: visibility, mist, fog, haze or smoke, temperature and dew point. Forecasts often miss morning fog; with this, the valleys fill with fog when the airport sees it, and the panel says "Mist" or "Fog" and names the airport. An airport within 15 km with a report under an hour old also decides how much cloud there is and how high (its FEW, SCT, BKN and OVC layers), and when it saw no rain or snow, it stays dry here too, even if the forecast says rain. Only a rough area is asked about. |
+| Airport weather | Every 10 minutes, and with each weather update, the app reads what the nearest airport (within 60 km) reports: visibility, mist, fog, haze or smoke, temperature and dew point. Forecasts often miss morning fog; with this, the valleys fill with fog when the airport sees it, and the panel says "Mist" or "Fog" and names the airport. An airport within 15 km with a report under an hour old also decides how much cloud there is and how high (its FEW, SCT, BKN and OVC layers), and what it sees falling is what falls here: rain, drizzle, snow, freezing rain, showers or a thunderstorm, as light or heavy as it says, even when the forecast had it dry; when it saw none, it stays dry here too, even if the forecast says rain. Dust and sand storms and smoke tint the air brown, and a squall brings the gusts. Only a rough area is asked about. |
 | Show the scene in Windows Settings too | Also sets a still picture of the scene, matching the time of day, as the Windows desktop background, so Settings > Personalization shows it. While the live scene is up, a new still waits until no screen shows the desktop, so the change never flashes in front of it. Your previous background comes back when you exit. |
 
 ### What the app uses
@@ -162,7 +162,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 
 - **Light follows the real sky.** The sun and moon are calculated for your location and your PC clock, so sunrise, golden hour, sunset, blue hour and night happen at the true times. The moon shows its real phase, and the stars turn around the pole through the night.
 - **Real positions, and a moon you can see.** The sun is drawn exactly where it really is. When it is out of view you still see its light, such as pink alpenglow, but it is never faked into view. The panorama's sky reaches only about 22 degrees up, so the moon would be out of sight most of the night: while it is low in view it is exactly where it is, and higher up its disk stays just under the top of the picture. Once it has passed out of the picture it waits at the side it left by until it sets, and it keeps clear of the information panel. Its light on the snow and in the clouds always comes from where it really is, and its phase is the real one.
-- **Weather follows your location.** Live data from [Open-Meteo](https://open-meteo.com/) (free, no key) sets the mood of the mountain sky: cloud cover, rain, storms, fog, mist and wind. In the Windows app you can take the weather at the ground from [WeatherAPI.com](https://www.weatherapi.com/) instead, with a free key of your own. The app also reads the nearest airport's report, so real morning fog and mist show even when the forecast misses them: the valleys and the forest below fill with fog while the viewpoint and the peaks stay clear above it. The panel always names the place, so it is not presented as Himalayan weather.
+- **Weather follows your location.** Live data from [Open-Meteo](https://open-meteo.com/) (free, no key) sets the mood of the mountain sky: cloud cover, rain, storms, fog, mist and wind. In the Windows app you can take the weather at the ground from [WeatherAPI.com](https://www.weatherapi.com/) instead, with a free key of your own. The app also reads the nearest airport's report, so real morning fog and mist show even when the forecast misses them: the valleys and the forest below fill with fog while the viewpoint and the peaks stay clear above it, and in thick fog (a few hundred metres) the viewpoint stands in it, under a grey sky with no sun, and the traffic below drives with dipped lights and fog lamps. The panel always names the place, so it is not presented as Himalayan weather.
 - **Clouds move with the real wind.** Low, middle and high cloud each follow the live wind at their own height and at true speed.
 - **Banner clouds on the peaks.** On humid, windy days a cloud streams from the top of the highest summits, the way real "cloud factories" form in the lee of a peak. Each streams downwind with the real wind at that height, forms and fades on its own rhythm, and is lit by the sun like the rest of the sky.
 - **Weather changes play out naturally.** Clouds build first and then the rain starts. Rain stops before the sky clears. A change arrives from the side the wind is coming from.
@@ -199,7 +199,7 @@ While you work in an app, both screens hold still, so the app keeps the graphics
 ## Frequently asked questions
 
 ### How do I get a live wallpaper on Windows 11?
-On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.1.1.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
+On Windows 11 version 24H2 or later, download `LivingEarthHimalaya-3.1.2.exe`, double-click it and click **Set wallpaper**. It sits behind your desktop icons like a normal wallpaper.
 
 ### Do I need Lively or Wallpaper Engine?
 No. The exe sets the wallpaper by itself on Windows 11 version 24H2 or later, with nothing else to install. Lively is only for older versions of Windows.
@@ -261,7 +261,7 @@ Open `index.html` in Chrome or Edge, and add settings to the address to preview 
 ```
 index.html?time=17:20                 a fixed time (sunset)
 index.html?time=06:05&weather=fog     sunrise over a sea of fog
-index.html?weather=storm              thunderstorm preview
+index.html?weather=storm              thunderstorm preview (also drizzle, mist, haze, dust, thickfog)
 index.html?date=2026-07-15            another season
 index.html?timelapse=720              24 hours in 2 minutes
 index.html?windtest=1                 try any wind speed and direction on the tree, live

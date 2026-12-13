@@ -492,6 +492,17 @@
         delete out.wapiText; // its words said rain
       }
     }
+    // Rain, snow or a storm at a close airport just now is what falls here, as heavy as it says, whatever the forecast
+    // or WeatherAPI guessed. (Before 3.1.2 its report could only stop rain a forecast had, never start one it missed.)
+    const fell = close ? LE.codeFromMetar(obs.wx) : null;
+    if (fell) {
+      out.code = fell.code;
+      const cap = [1, 4, Infinity][fell.strength];
+      for (const k of ['precip', 'rain', 'snowfall']) if (num(out[k]) && out[k] > cap) out[k] = cap;
+      delete out.wapiText;
+    }
+    // a squall: the wind rises by at least 30 km/h for a minute or more
+    if (close && seen.has('SQ')) out.gusts = Math.max(out.gusts ?? 0, (out.windSpeed ?? 0) + 30, 55);
     // the cloud the close airport sees, in place of the forecast's or WeatherAPI's guess
     const sky = close ? LE.skyFromMetar(obs.sky, out) : null;
     if (sky) {
@@ -511,14 +522,50 @@
       // What it saw stands over what a forecast or WeatherAPI guessed: no fog there, no fog here
       if (rec.code === 45 || rec.code === 48) out.code = codeFromCloud(out.cloud);
       if (seen.has('FG') || seen.has('BR')) out.obscured = 'mist';
-      else if (seen.has('FU')) out.obscured = 'smoke';
+      else if (seen.has('FU') || seen.has('VA')) out.obscured = 'smoke'; // volcanic ash hangs as smoke does
       else if (seen.has('HZ')) out.obscured = 'haze';
-      else if (seen.has('DU') || seen.has('SA')) out.obscured = 'dust';
+      else if (['DU', 'SA', 'DS', 'SS', 'PO'].some((p) => seen.has(p))) out.obscured = 'dust'; // and dust or sand storms, dust whirls
       else delete out.obscured;
     }
     out.obs = { id: String(obs.id || '').slice(0, 8), t: obs.t };
     if (sky) out.obs.sky = String(obs.sky).slice(0, 60);
     return out;
+  };
+
+  /**
+   * What falls in a METAR's weather groups as a weather code (WMO, as Open-Meteo's), with its strength (0 light, 1
+   * moderate, 2 heavy), or null when nothing falls there. "-SHRA" 80, "+RA" 65, "FZDZ" 56, "TSRA" 95, "TSGR" 96, "SN"
+   * 73, "RASN" (sleet) as snow, as WeatherAPI's sleet. Near by (VC), recent (RE), blowing or drifting snow (BL, DR) do
+   * not fall here. With several groups, the most severe.
+   */
+  LE.codeFromMetar = function (wx) {
+    let best = null;
+    for (const raw of String(wx || '').toUpperCase().split(/\s+/)) {
+      let g = raw;
+      if (!g || g.startsWith('VC') || g.startsWith('RE')) continue;
+      const k = g[0] === '-' ? 0 : g[0] === '+' ? 2 : 1;
+      g = g.replace(/^[-+]/, '');
+      const d = /^(MI|BC|PR|DR|BL|SH|TS|FZ)/.exec(g);
+      if (d && (d[1] === 'BL' || d[1] === 'DR')) continue;
+      if (d) g = g.slice(2);
+      const p = [];
+      for (let i = 0; i + 1 < g.length; i += 2) p.push(g.slice(i, i + 2));
+      const hail = p.includes('GR') || p.includes('GS');
+      const main = p.find((x) => FALLING.includes(x)) || null;
+      let code = null;
+      if (d && d[1] === 'TS') code = hail ? (k === 2 ? 99 : 96) : 95;
+      else if (!main) continue;
+      else if (d && d[1] === 'FZ' && main === 'DZ') code = k === 0 ? 56 : 57;
+      else if (d && d[1] === 'FZ' && main === 'RA') code = k === 0 ? 66 : 67;
+      else if (main === 'SN' || main === 'PL' || main === 'IC' || (main === 'RA' && p.includes('SN'))) {
+        code = d && d[1] === 'SH' ? (k === 2 ? 86 : 85) : [71, 73, 75][k];
+      } else if (main === 'SG') code = 77;
+      else if (main === 'DZ') code = [51, 53, 55][k];
+      else if (main === 'GR' || main === 'GS' || (d && d[1] === 'SH')) code = [80, 81, 82][k];
+      else code = [61, 63, 65][k]; // RA, and UP (unknown precipitation) as rain
+      if (!best || code > best.code) best = { code, strength: k };
+    }
+    return best;
   };
 
   /**

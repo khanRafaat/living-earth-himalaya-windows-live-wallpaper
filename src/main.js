@@ -861,7 +861,7 @@
   const QUALITY = ['auto', 'eco', 'balanced', 'high', 'ultra'];
   const SCALE = [1, 0.85, 0.75, 0.67];
   const HEADING = [50, 180, 90, 270, 0];
-  const WEATHER = [null, 'clear', 'partly', 'overcast', 'rain', 'heavyrain', 'storm', 'fog', 'snow'];
+  const WEATHER = [null, 'clear', 'partly', 'overcast', 'rain', 'heavyrain', 'storm', 'fog', 'snow', 'drizzle', 'mist', 'haze', 'dust', 'thickfog'];
 
   window.livelyPropertyListener = function (name, val) {
     switch (name) {

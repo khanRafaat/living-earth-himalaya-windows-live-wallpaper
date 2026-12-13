@@ -929,7 +929,7 @@ test('snow falls only where it snows: a whole year of Dhaka weather never brings
   }
   // and the rule itself: snow only from a snow report, or rain below freezing where you are
   const env2 = readSrc('engine/environment.js');
-  assert.ok(env2.includes('const isSnow = snowCode || (precipI > 0 && temp < 0.5 && !rainCode);'));
+  assert.ok(env2.includes('const isSnow = snowCode || (precipI > 0 && temp < 0.5 && !rainCode && !drizzle);'));
 });
 
 test('the demo plays a year in two minutes: every month in order, its own hours racing by, a dip between them', () => {
@@ -2357,19 +2357,26 @@ test('a close airport that sees nothing falling stops the rain: 2026-11-22, 14:3
   assert.notEqual(LE.weatherLabel(said), 'Patchy light rain', 'its words for rain go with the rain');
   assert.equal(merge(rain, { ...vghs, wx: 'VCSH HZ' }, now).precip, 0, 'showers in the vicinity are not here');
   assert.equal(merge({ ...rain, code: 71, snowfall: 0.8 }, { ...vghs, wx: '' }, now).snowfall, 0, 'nor snow');
-  // it rains on where the airport says so, is far, is old, or hears thunder
+  // it rains on where the airport is far or old: the forecast's rain
   for (const [why, o] of [
-    ['rain at the airport', { wx: '-RA' }],
-    ['drizzle', { wx: 'DZ BR' }],
-    ['showers', { wx: 'SHRA' }],
-    ['snow', { wx: '-SN' }],
     ['16 km away', { km: 16 }],
     ['61 minutes old', { t: now - 61 * 60e3 }],
-    ['thunder', { wx: 'TS HZ' }],
   ]) {
     const r = merge(rain, { ...vghs, ...o }, now);
     assert.equal(r.code, 63, why);
     assert.equal(r.precip, 1.2, why);
+  }
+  // and where the airport says so, as it says (3.1.2): its kind and its strength over the forecast's
+  for (const [why, wx, code, precip] of [
+    ['light rain at the airport', '-RA', 61, 1],
+    ['drizzle', 'DZ BR', 53, 1.2],
+    ['showers', 'SHRA', 81, 1.2],
+    ['snow', '-SN', 71, 1],
+    ['thunder', 'TS HZ', 95, 1.2],
+  ]) {
+    const r = merge(rain, { ...vghs, wx }, now);
+    assert.equal(r.code, code, why);
+    assert.equal(r.precip, precip, why);
   }
   // more than a trace from WeatherAPI is still rain
   assert.equal(LE.withWeatherApi(FORECAST_1118, { ...wapi, precip: 0.1 }, now).code, 61);
@@ -2590,6 +2597,54 @@ test("thick fog the airport calls fog puts the viewpoint in it: grey all round, 
     assert.ok(w.overcast >= last.overcast - 1e-9 && w.overcast - last.overcast < 0.06, `overcast ${last.overcast} to ${w.overcast} at ${vis} m`);
     last = w;
   }
+});
+
+test("what falls at the airport is a weather code: rain, drizzle, snow, showers, freezing rain, hail and storms, as light or heavy as it says", () => {
+  const { LE } = airport();
+  const code = (wx) => (LE.codeFromMetar(wx) || {}).code ?? null;
+  const table = {
+    '-RA': 61, RA: 63, '+RA': 65, '-DZ': 51, DZ: 53, '+DZ': 55, '-SN': 71, SN: 73, '+SN': 75, SG: 77,
+    '-SHRA': 80, SHRA: 81, '+SHRA': 82, '-SHSN': 85, '+SHSN': 86, '-FZDZ': 56, FZDZ: 57, '-FZRA': 66, '+FZRA': 67,
+    TS: 95, TSRA: 95, '+TSRA': 95, TSGR: 96, '+TSGR': 99, '-RASN': 71, PL: 73, GS: 81, UP: 63, 'BR -RA': 61, 'FG -DZ': 51,
+    '-RA TSRA': 95,
+  };
+  for (const [wx, c] of Object.entries(table)) assert.equal(code(wx), c, wx);
+  // nothing that falls here: near by, recent, blowing or drifting snow, or only something in the air
+  for (const wx of ['', 'BR', 'FG', 'HZ', 'FU', 'VCSH', 'VCTS', 'RERA', 'BLSN', 'DRSN', 'SQ', 'DS']) assert.equal(code(wx), null, wx || 'none');
+  assert.equal(LE.codeFromMetar('-RA').strength, 0);
+  assert.equal(LE.codeFromMetar('+SN').strength, 2);
+});
+
+test("rain, snow or a storm at a close airport shows even when the forecast had it dry; dust storms, ash and squalls count too", () => {
+  const { merge, targets } = airport();
+  const now = Date.now();
+  const dry = { ...FORECAST_1118, precip: 0 };
+  const at = (wx, over = {}, rec = dry) => merge(rec, VGHS_1118(now, { wx, ...over }), now);
+  assert.equal(at('-RA').code, 61, 'light rain the forecast missed');
+  assert.ok(targets(at('-RA')).rain > 0.2, 'and the scene rains');
+  assert.equal(at('+TSRA').code, 95, 'a storm');
+  assert.equal(targets(at('+TSRA')).storm, 1);
+  assert.equal(at('SN', { temp: -2, dewp: -3 }).code, 73);
+  assert.ok(targets(at('SN', { temp: -2, dewp: -3 })).snow > 0.3, 'and it snows');
+  // a far airport, or one that saw it near by only: the forecast stands
+  assert.equal(at('-RA', { km: 30 }).code, 3, '30 km off');
+  assert.equal(at('VCSH').code, 3, 'showers near by');
+  // its strength over the forecast's: light rain there, though the forecast had a downpour
+  const pour = { ...FORECAST_1118, code: 65, precip: 9 };
+  const light = at('-RA', {}, pour);
+  assert.equal(light.code, 61);
+  assert.ok(light.precip <= 1, 'the forecast amount down to light rain: ' + light.precip);
+  // freezing drizzle and freezing rain fall as drops below 0 °C, not as snow
+  for (const wx of ['FZDZ', '-FZRA']) {
+    const w = targets(at(wx, { temp: -3, dewp: -4 }));
+    assert.ok(w.rain > 0.1 && w.snow === 0, `${wx}: rain ${w.rain}, snow ${w.snow}`);
+  }
+  // in the air: dust and sand storms, dust whirls as dust, volcanic ash as smoke; a squall brings the gusts
+  for (const wx of ['DS', '+SS', 'PO']) assert.equal(at(wx, { vis: 3000 }).obscured, 'dust', wx);
+  assert.equal(at('VA').obscured, 'smoke');
+  assert.ok(at('SQ').gusts >= 55, 'a squall: ' + at('SQ').gusts);
+  // and the words on the panel follow
+  assert.equal(at('-RA').wapiText, undefined);
 });
 
 test('the airport report wins over WeatherAPI: its mist over their haze, and no fog where it sees none', () => {
@@ -4160,6 +4215,70 @@ test('brake lights come on when slowing, by day as well, and tail lights glow at
   assert.equal(cruising.f[19], 0, 'not braking');
   assert.ok(braking.f[16] > cruising.f[16] * 1.8, 'brighter when braking: ' + braking.f[16] + ' against ' + cruising.f[16]);
   near(braking.f[19], 1, 0.02, 'and the picture is told it brakes, for the wider glow');
+});
+
+test('the weather previews: drizzle, mist, haze and dust besides the rest, in the test panel and in Lively, each as it looks', () => {
+  const { LE, targets } = airport();
+  const P = LE.weatherPresets;
+  const main = readFileSync(new URL('main.js', SRC), 'utf8');
+  const list = JSON.parse(main.match(/const WEATHER = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
+  const panel = readFileSync(new URL('ui/debugpanel.js', SRC), 'utf8');
+  const lively = JSON.parse(readRepo('LivelyProperties.json')).weatherMode.items;
+  assert.equal(lively.length, list.length, 'Lively names each preview');
+  for (const k of Object.keys(P)) {
+    assert.ok(list.includes(k), k + ' in Lively');
+    assert.ok(panel.includes(`'${k}']`), k + ' in the test panel');
+  }
+  const clear = targets(P.clear);
+  const cam = LE.config.render.cameraAltitude;
+  const drizzle = targets(P.drizzle);
+  assert.ok(drizzle.rain > 0.1 && drizzle.rain < 0.3 && drizzle.snow === 0 && drizzle.overcast > 0.7, 'drizzle: fine rain under grey cloud');
+  const mist = targets(P.mist);
+  assert.ok(mist.mist > 0.8 && mist.fogTop < cam - 0.2 && mist.overcast < 0.2, 'mist: in the valleys, under an open sky');
+  const haze = targets(P.haze);
+  assert.ok(haze.fog === 0 && haze.haze > clear.haze + 1 && haze.smog > 0.5, 'haze: thick air, no fog');
+  const sea = targets(P.fog);
+  assert.ok(sea.fog >= 0.85 && sea.fogTop < cam - 0.2 && sea.overcast < 0.3, 'fog: a sea of fog below an open sky');
+  const thick = targets(P.thickfog);
+  assert.ok(thick.fogTop > cam + 1 && thick.overcast > 0.85, 'thick fog: the viewpoint in it, the sky grey');
+  const dust = targets(P.dust);
+  assert.ok(dust.fog === 0 && dust.haze > clear.haze + 1.5 && dust.smog > 0.6 && dust.windSpeed >= 30, `dust: brown thick air in a strong wind: ${JSON.stringify({ fog: dust.fog, haze: dust.haze, clear: clear.haze, smog: dust.smog, wind: dust.windSpeed })}`);
+});
+
+test('in thick fog vehicles drive with dipped headlights, front fog lamps and a bright rear fog lamp, by day as well', () => {
+  // 2026-12-13, Uttara in fog at 100 m (the user: "in this thick fog vehicles run fog light or headlights")
+  const h = quietRoad(12);
+  h.state.weather.fog = 0.9;
+  const lights = h.life._lightsLevel(h.state);
+  assert.ok(lights >= 0.75, 'headlights on at noon in fog: ' + lights);
+  const a = h.put('jeep', 1, STRAIGHT);
+  h.run(3);
+  assert.ok(a.beam < 0.05, 'dipped on an empty road in fog: ' + a.beam);
+  // seen from behind: the rear fog lamp, near a brake light's brightness
+  const R = h.LE.Road;
+  let spot = null;
+  for (const dir of [1, -1])
+    for (let i = 5; i < h.road.n - 5 && !spot; i++) {
+      h.life.count = 0;
+      h.life._pushVehicle(Object.assign(h.life._newVehicle('jeep', dir, i * h.road.step), { brake: 0 }), lights);
+      const v = sprites(h.life).find((x) => x.type === 6);
+      if (v && v.f[14] === 0 && R.taillight(-1) > 0.9 && v.f[16] > 0.75) spot = v;
+    }
+  assert.ok(spot, 'somewhere a vehicle drives away with its rear fog lamp bright');
+  // and the front fog lamps: a warm pool of light on the road just ahead, not for a motorcycle
+  const pools = (kind) => {
+    h.life.count = 0;
+    h.life._pushVehicle(h.life._newVehicle(kind, 1, STRAIGHT * h.road.step), lights);
+    return sprites(h.life).filter((x) => x.type === 7 && x.f[15] === -2 && x.f[17] === 1.0 && Math.abs(x.f[18] - 0.86) < 1e-6);
+  };
+  assert.equal(pools('bus').length, 1, 'a bus has them');
+  assert.equal(pools('motorcycle').length, 0, 'a motorcycle has none');
+  // no fog lamps in clear air, and at night on an empty road the main beam comes up again
+  const clear = quietRoad(22);
+  const b = clear.put('jeep', 1, STRAIGHT);
+  clear.run(3);
+  assert.ok(b.beam > 0.95, 'main beam at night in clear air');
+  assert.equal(clear.life._fogLamps(clear.state), 0);
 });
 
 test('at night each vehicle lights the road ahead: further on main beam, and a motorcycle much less than a bus', () => {
@@ -6124,9 +6243,10 @@ test("the close airport's sky groups decide the cloud: 2026-11-22 evening, FEW01
   const fog = merge(cirrus, { ...vghs, wx: 'FG', vis: 200, sky: 'VV002' }, now);
   assert.equal(fog.cloud, 70);
   assert.equal(fog.code, 45);
-  // and rain stays as it was decided: a close airport seeing rain under OVC keeps the rain code
+  // and a close airport seeing rain under OVC keeps it raining, as light as it says (3.1.2: its -RA over the forecast's 63)
   const rain = merge({ ...forecast, code: 63, precip: 2, rain: 2, cloud: 90 }, { ...vghs, wx: '-RA', sky: 'BKN012 OVC080' }, now);
-  assert.equal(rain.code, 63);
+  assert.equal(rain.code, 61);
+  assert.equal(rain.precip, 1);
   assert.equal(rain.cloud, 100);
   // the Windows app sends the groups: read from the report's text up to its trend, CB and TCU kept
   const cs = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');

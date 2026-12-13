@@ -8,7 +8,7 @@
   const LE = (window.LE = window.LE || {});
 
   LE.config = {
-    version: '3.1.1',
+    version: '3.1.2',
 
     location: {
       name: 'Dhaka',
@@ -72,7 +72,7 @@
     },
 
     overrides: {
-      weather: null, // null = live; or clear | partly | overcast | rain | heavyrain | storm | fog | snow
+      weather: null, // null = live; or clear | partly | overcast | rain | heavyrain | storm | fog | snow | drizzle | mist | haze | dust | thickfog
       time: null, // 'HH:MM' preview time
       date: null, // 'YYYY-MM-DD'
       timelapse: 0, // simulated seconds per real second (0 = real time)

@@ -224,7 +224,7 @@
     "type": "dropdown",
     "value": 0,
     "text": "Weather",
-    "items": ["Live", "Preview: Clear", "Preview: Partly cloudy", "Preview: Overcast", "Preview: Rain", "Preview: Heavy rain", "Preview: Thunderstorm", "Preview: Fog", "Preview: Snow"]
+    "items": ["Live", "Preview: Clear", "Preview: Partly cloudy", "Preview: Overcast", "Preview: Rain", "Preview: Heavy rain", "Preview: Thunderstorm", "Preview: Fog", "Preview: Snow", "Preview: Drizzle", "Preview: Mist", "Preview: Haze", "Preview: Dust", "Preview: Thick fog"]
   },
   "timelapse": {
     "type": "checkbox",

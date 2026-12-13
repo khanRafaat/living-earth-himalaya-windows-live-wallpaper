@@ -58,6 +58,7 @@
   const GLOW_AMBER = [1.0, 0.55, 0.1];
   const GLOW_RED = [1.0, 0.08, 0.05];
   const GLOW_BLUE = [0.15, 0.35, 1.0];
+  const GLOW_FOGLAMP = [1.0, 0.86, 0.62]; // a front fog lamp's warm white
   const VEHICLES = {
     // lamp height, how much light it throws, and how far: dipped and on main beam (km), and the beam's spread (cosine)
     bus: {
@@ -1368,6 +1369,11 @@
       return Math.max(1 - smooth(-4, 3, state.astro.sunAltDeg), smooth(0.35, 0.7, Math.max(w.fog, w.rain, w.snow)) * 0.8);
     }
 
+    /** Fog lamps, 0..1: the front pair low on the bumper and the bright red one at the back, in thick fog. */
+    _fogLamps(state) {
+      return smooth(0.6, 0.85, state.weather.fog || 0);
+    }
+
     _signal(c, blink, seconds = 2.5) {
       c.blink = blink;
       c.blinkFor = seconds;
@@ -1489,6 +1495,8 @@
       const w = state.weather;
       const careful = 1 - 0.3 * smooth(0.1, 0.6, Math.max(w.rain, w.snow, w.fog));
       const night = this._lightsLevel(state) > 0.3;
+      // in thick fog or snow the main beam comes back off the air as a white wall, so drivers keep it dipped
+      const murk = this._fogLamps(state) > 0.3 || smooth(0.35, 0.7, w.snow) > 0.5;
       const idx = (s) => clamp(Math.round(s / road.step), 0, road.n - 1);
       // which lanes it takes up: its own below 0.7, the other above 0.3, both while it moves across
       const inOwn = (c) => c.side < 0.7;
@@ -1742,7 +1750,7 @@
 
         // ---- lights: main beam on an empty road, dipped for anyone near, a double flash before a blind hairpin
         if (night) {
-          const dip = onGap < 0.25 || (ahead && aheadGap < 0.1);
+          const dip = murk || onGap < 0.25 || (ahead && aheadGap < 0.1);
           c.beam += clamp((dip ? 0 : 1) - c.beam, -dt * 6, dt * 6);
           const j = idx(c.s + c.dir * 0.07);
           if (road.limit[j] < 0.0045 && road.limit[j] < road.limit[i] * 0.6 && Math.abs(c.s - c.flashedAt) > 0.25) {
@@ -1805,7 +1813,9 @@
       const lamp = lampOn * R.headlight(facing) * head.fall;
       // tail lights: on whenever the headlights are, and brighter when braking, by day as well
       const rear = R.taillight(facing);
-      const tail = rear * Math.max(lights * 0.5, c.brake * (0.3 + 0.7 * lights)); // by day a brake light is a small red point
+      const fogLamps = this.state ? this._fogLamps(this.state) * Math.min(lights / 0.5, 1) : 0;
+      // the rear fog lamp: as bright as a brake light, so the one behind sees it through the fog
+      const tail = rear * Math.max(lights * 0.5, c.brake * (0.3 + 0.7 * lights), fogLamps * 0.9); // by day a brake light is a small red point
       const braking = rear * c.brake;
       const blinkLit = c.blink && ((this.t * 1.4 + c.seed) % 1) < 0.55 ? c.blink : 0;
       // an ambulance's roof light: red and blue in turn, twice a second each, by day as well
@@ -1828,6 +1838,11 @@
       }
       // the light it throws on the road and the trees ahead: seen from any side, so before the vehicle itself
       if (lights > 0.02) this._pushBeam(c, f, [fx / fl, fy / fl, fz / fl], lights, beam, dist);
+      // front fog lamps, low on the bumper: a wide warm pool on the road just ahead (a motorcycle has none)
+      if (fogLamps > 0.02 && c.kind !== 'motorcycle') {
+        const ahead = 0.006 / fl;
+        this._pushGlow([f[0] + fx * ahead, f[1] + 0.0004, f[2] + fz * ahead], GLOW_FOGLAMP, fogLamps * 0.05, 0.018);
+      }
       // and the light its flashing lamps throw all round it in the dark, on the road, the bank and the trees beside
       // it: amber from hazard lights or an indicator (from that side of it), red then blue from an ambulance's roof.
       // Small bulbs with no reflector to aim them: far weaker than a headlight, and it reaches only a few lengths.
