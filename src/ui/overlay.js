@@ -104,7 +104,8 @@
         e.icon.innerHTML = ICONS[iconFor(misty ? 45 : weather.code, isNight)];
         e.temp.textContent = this._temp(weather.temp);
         const air = LE.airText(weather);
-        e.cond.textContent = LE.weatherLabel(weather) + (air ? ' · ' + air : '');
+        const odds = LE.oddsText ? LE.oddsText(weather) : ''; // the sources weighed together: "rain 78 %"
+        e.cond.textContent = LE.weatherLabel(weather) + (odds ? ' · ' + odds : '') + (air ? ' · ' + air : '');
         e.hum.textContent = weather.humidity !== null && weather.humidity !== undefined ? `${Math.round(weather.humidity)}%` : '—';
         const ws = weather.windSpeed;
         e.wind.textContent =

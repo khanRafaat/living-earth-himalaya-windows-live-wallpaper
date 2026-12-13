@@ -51,8 +51,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Khan Rafaat Abtahe")]
 [assembly: AssemblyCopyright("© 2026 Khan Rafaat Abtahe. MIT licence")]
 [assembly: AssemblyDescription("Living Earth Himalaya live wallpaper. Author: Khan Rafaat Abtahe")]
-[assembly: AssemblyVersion("3.1.4.0")]
-[assembly: AssemblyFileVersion("3.1.4.0")]
+[assembly: AssemblyVersion("3.1.5.0")]
+[assembly: AssemblyFileVersion("3.1.5.0")]
 
 namespace LivingEarth
 {
@@ -2530,7 +2530,7 @@ namespace LivingEarth
                 ", panel " + (settings.Panel ? settings.Corner + " " + settings.PanelSize : "hidden") +
                 ", Windows background " + (settings.WindowsBackground ? "on" : "off") +
                 ", airport weather " + (settings.Airport ? "on" : "off") +
-                ", weather from " + (settings.Source == "weatherapi" ? "WeatherAPI.com (" + (settings.WeatherApiKey.Length > 0 ? "key given" : "no key") + ")" : "Open-Meteo"));
+                ", weather from Open-Meteo" + (settings.WeatherApiKey.Length > 0 ? " and WeatherAPI.com (key given)" : "") + (settings.Airport ? " and the airport" : ""));
             if (background != null && hadBackground && !settings.WindowsBackground && background.Restore()) PlaceSoon();
             nextBackground = DateTime.MinValue; // the place may have changed, and with it the sun
             if (form.DemoRequested) SetDemo(true);
@@ -2996,7 +2996,7 @@ namespace LivingEarth
                     js.Append(", place: { lat: ").Append(Locator.F(p.Lat)).Append(", lon: ").Append(Locator.F(p.Lon))
                       .Append(", name: ").Append(Js(p.Name)).Append(" }");
                 if (settings.Airport && observed != null) js.Append(", obs: ").Append(observed.Js());
-                if (settings.Source == "weatherapi" && wapi != null) js.Append(", wapi: ").Append(wapi.Js());
+                if (settings.WeatherApiKey.Length > 0 && wapi != null) js.Append(", wapi: ").Append(wapi.Js());
                 js.Append(" }");
             }
             js.Append(");\n");
@@ -3952,12 +3952,13 @@ namespace LivingEarth
             observed = r;
         }
 
-        // Once a second: WeatherAPI.com's weather every 15 minutes while it is the source chosen with a key, and at once for
-        // a new place or key. Not in the tests' own scenes, and not before the wallpaper runs.
+        // Once a second: WeatherAPI.com's weather every 15 minutes whenever a key is saved (since 3.1.5 the page weighs it
+        // with Open-Meteo and the airport, LE.weatherOdds), and at once for a new place or key. Not in the tests' own scenes,
+        // and not before the wallpaper runs.
         private void WeatherApiTick(DateTime now)
         {
             string key = settings.WeatherApiKey;
-            if (settings.Source != "weatherapi" || key.Length == 0 || queryOverride != null || !running)
+            if (key.Length == 0 || queryOverride != null || !running)
             {
                 wapi = null;
                 wapiFor = "";
@@ -5038,7 +5039,7 @@ namespace LivingEarth
         private readonly Button detectButton, searchButton, setButton, cancelButton;
         private readonly TextBox searchBox;
         private readonly ListBox results;
-        private readonly ComboBox qualityBox, deviceBox, sizeBox, trafficBox, sourceBox, airBox, gliderBox;
+        private readonly ComboBox qualityBox, deviceBox, sizeBox, trafficBox, airBox, gliderBox;
         // How large the paragliders are drawn (Settings.GliderSizes): short in the box, what each means in the list
         private static readonly string[] GliderShort = { "Larger", "Real" };
         private static readonly string[] GliderLong = { "Larger: about twice life size, easier to see", "Real size: an 11 m wing, a few pixels" };
@@ -5311,29 +5312,21 @@ namespace LivingEarth
             // the mist and fog the airport near by sees, which forecasts miss (Observer)
             airportBox = Check("Airport weather: the fog and mist the nearest airport reports", IP, py, s.Airport);
             py += 28;
-            // where the weather at the ground comes from: Open-Meteo, or WeatherAPI.com with a key of the user's own (WeatherApi)
-            var sourceLabel = new Label { Text = "Weather from", Location = new Point(IP, py + 4), AutoSize = true };
+            // Open-Meteo always; WeatherAPI.com too whenever a key of the user's own is given (WeatherApi). The page weighs them
+            // and the airport by how near and how fresh each is (LE.weatherOdds).
+            var sourceLabel = new Label { Text = "WeatherAPI.com key", Location = new Point(IP, py + 4), AutoSize = true };
             into.Controls.Add(sourceLabel);
-            sourceBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(IP + 90, py), Width = 130 };
-            sourceBox.Items.AddRange(new object[] { "Open-Meteo", "WeatherAPI.com" });
-            sourceBox.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.Sources, s.Source));
-            into.Controls.Add(sourceBox);
-            var keyLabel = new Label { Text = "Key", Location = new Point(sourceBox.Right + 16, py + 4), AutoSize = true };
-            into.Controls.Add(keyLabel);
-            keyBox = new TextBox { Location = new Point(sourceBox.Right + 48, py), Width = PW - IP - (sourceBox.Right + 48), Text = s.WeatherApiKey, UseSystemPasswordChar = true, MaxLength = 64 };
+            keyBox = new TextBox { Location = new Point(IP + 130, py), Width = PW - IP - (IP + 130), Text = s.WeatherApiKey, UseSystemPasswordChar = true, MaxLength = 64 };
             into.Controls.Add(keyBox);
-            keyBox.Enabled = keyLabel.Enabled = sourceBox.SelectedIndex == 1;
-            sourceBox.SelectedIndexChanged += delegate { keyBox.Enabled = keyLabel.Enabled = sourceBox.SelectedIndex == 1; };
             var sourceTips = new ToolTip();
             FormClosed += delegate { sourceTips.Dispose(); };
-            const string KeyTip = "WeatherAPI.com needs a free key of your own: sign up at weatherapi.com and paste it here.\n" +
-                                  "It stays on this PC, encrypted for your Windows account. Cloud heights and the winds up high\n" +
-                                  "still come from Open-Meteo, and the airport report still wins for fog.";
-            sourceTips.SetToolTip(sourceBox, KeyTip);
+            const string KeyTip = "Optional. WeatherAPI.com needs a free key of your own: sign up at weatherapi.com and paste it here.\n" +
+                                  "It stays on this PC, encrypted for your Windows account. With a key, its weather is weighed with\n" +
+                                  "Open-Meteo's and the airport's: the nearer and fresher a source, the more it counts.";
             sourceTips.SetToolTip(keyBox, KeyTip);
             sourceTips.SetToolTip(sourceLabel, KeyTip);
             py += 30;
-            Note(into, "WeatherAPI.com needs a free key of your own; it stays on this PC, encrypted for your Windows account.", IP, py, PW - 2 * IP, 18);
+            Note(into, "Optional: with a key, WeatherAPI.com is weighed with Open-Meteo and the airport. It stays on this PC, encrypted.", IP, py, PW - 2 * IP, 18);
             py += 26;
             tallest = Math.Max(tallest, py);
 
@@ -5607,7 +5600,6 @@ namespace LivingEarth
             s.Paragliders = paraglidersBox.Checked;
             s.GliderSize = Settings.GliderSizes[Math.Max(0, gliderBox.SelectedIndex)];
             s.Airport = airportBox.Checked;
-            s.Source = Settings.Sources[Math.Max(0, sourceBox.SelectedIndex)];
             s.WeatherApiKey = keyBox.Text.Trim();
             s.Panel = panelBox.Checked;
             s.Corner = topLeft.Checked ? "left-top" : topRight.Checked ? "right-top" : bottomLeft.Checked ? "left-bottom" : "right-bottom";

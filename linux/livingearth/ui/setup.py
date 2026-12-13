@@ -293,26 +293,18 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.airport = check('Airport weather: the fog and mist the nearest airport reports', s.airport)
         b.append(self.airport)
         row = Gtk.Box(spacing=10)
-        tip = ('WeatherAPI.com needs a free key of your own: sign up at weatherapi.com and paste it here.\n'
-               'It stays on this computer, in your keyring. Cloud heights and the winds up high\n'
-               'still come from Open-Meteo, and the airport report still wins for fog.')
-        row.append(Gtk.Label(label='Weather from', tooltip_text=tip))
-        self.source = combo(['Open-Meteo', 'WeatherAPI.com'], S.SOURCES.index(s.source), tip)
-        row.append(self.source)
-        key_label = Gtk.Label(label='Key')
+        # Open-Meteo always; WeatherAPI.com too whenever a key is given. The page weighs them and the airport by how near
+        # and how fresh each is (LE.weatherOdds).
+        tip = ('Optional. WeatherAPI.com needs a free key of your own: sign up at weatherapi.com and paste it here.\n'
+               'It stays on this computer, in your keyring. With a key, its weather is weighed with\n'
+               'Open-Meteo\'s and the airport\'s: the nearer and fresher a source, the more it counts.')
+        row.append(Gtk.Label(label='WeatherAPI.com key', tooltip_text=tip))
         self.key = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True, tooltip_text=tip)
         self.key.set_text(s.weather_api_key)
-        row.append(key_label)
         row.append(self.key)
         b.append(row)
-
-        def on_source(*a):
-            on = self.source.get_selected() == 1
-            self.key.set_sensitive(on)
-            key_label.set_sensitive(on)
-        self.source.connect('notify::selected', on_source)
-        on_source()
-        b.append(note('WeatherAPI.com needs a free key of your own; it stays on this computer, in your keyring.'))
+        b.append(note('Optional: with a key, WeatherAPI.com is weighed with Open-Meteo and the airport. It stays on this '
+                      'computer, in your keyring.'))
         return b
 
     # ---------------------------------------------------------------- 4. start-up and quality
@@ -475,7 +467,6 @@ class SetupWindow(Gtk.ApplicationWindow):
             setattr(s, key, c.get_active())
         s.glider_size = S.GLIDER_SIZES[self.glider_size.get_selected()]
         s.airport = self.airport.get_active()
-        s.source = S.SOURCES[self.source.get_selected()]
         s.weather_api_key = self.key.get_text().strip()
         s.panel = self.panel.get_active()
         s.corner = next(k for k, r in self.corner.items() if r.get_active())

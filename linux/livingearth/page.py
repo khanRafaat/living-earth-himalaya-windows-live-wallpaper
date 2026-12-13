@@ -191,7 +191,7 @@ def state_js(pace, settings, screens, draw=None, demo=False, sky_js=None, arrang
             out.append(', place: { lat: %s, lon: %s, name: %s }' % (fmt(p.lat, 4), fmt(p.lon, 4), js(p.name)))
         if s.airport and obs_js:
             out.append(', obs: ' + obs_js)
-        if s.source == 'weatherapi' and wapi_js:
+        if s.weather_api_key and wapi_js:
             out.append(', wapi: ' + wapi_js)
         out.append(' }')
     out.append(');\n')

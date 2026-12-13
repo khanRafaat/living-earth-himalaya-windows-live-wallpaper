@@ -124,6 +124,7 @@
       rain: (finite(c.rain, 0) || 0) + (finite(c.showers, 0) || 0),
       snowfall: finite(c.snowfall, 0),
       code,
+      rainChance: hr.rainChance ?? null, // the hour's chance of rain, for the odds (LE.weatherOdds)
       cloud: finite(c.cloud_cover, hr.cloud),
       cloudLow: finite(c.cloud_cover_low, hr.cloudLow),
       cloudMid: finite(c.cloud_cover_mid, hr.cloudMid),
@@ -186,6 +187,7 @@
       this.status = 'idle';
       this.failures = 0;
       this.lastError = null;
+      this._oddsWas = undefined; // what the weighed weather last decided was for the old place
       if (fresh) LE.storage.remove(KEY);
       const cache = LE.storage.get(KEY);
       if (cache && Math.abs(cache.lat - lat) < 0.1 && Math.abs(cache.lon - lon) < 0.1 && cache.current) {
@@ -321,11 +323,17 @@
 
     /**
      * Best real weather for "now" (real clock), or null.
-     * Adds: source ('live' | 'recent' | 'forecast'), ageMs. Over it: the ground weather from WeatherAPI.com when chosen
-     * (LE.withWeatherApi), then what a recent airport report near by saw (LE.withObservation), which wins.
+     * Adds: source ('live' | 'recent' | 'forecast'), ageMs. Over it: the ground weather from WeatherAPI.com when given
+     * (LE.withWeatherApi), then what a recent airport report near by saw (LE.withObservation), then all of them weighed
+     * by how near and fresh each is (LE.withOdds): odds, the chance of rain, fog and mist, for the panel.
      */
     current(nowMs = Date.now()) {
-      return LE.withObservation(LE.withWeatherApi(this._current(nowMs), this.wapi, nowMs), this.obs, nowMs);
+      const base = this._current(nowMs);
+      const merged = LE.withObservation(LE.withWeatherApi(base, this.wapi, nowMs), this.obs, nowMs);
+      // then weighed together (3.1.5): what they most likely say, changing by degrees, as the last decision leaves it
+      const out = LE.withOdds(merged, base, this.wapi, this.obs, nowMs, this._oddsWas);
+      if (out && out.oddsWas) this._oddsWas = out.oddsWas;
+      return out;
     }
 
     _current(nowMs) {
@@ -732,6 +740,158 @@
     }
     out.wapi = { t: w.t };
     return out;
+  };
+
+  /**
+   * The chance (0 to 1) that it rains, and that fog or mist hides the view, at the place itself right now: each source's
+   * own word for it, weighed by how far it can be trusted there and then. The airport saw it, so it counts most, but
+   * less the farther it is from the place and the older its report: rain changes in minutes and from street to street
+   * (its weight halves in about 17 minutes and 7 km), fog over hours and towns (2 hours, 17 km). Open-Meteo is a model
+   * for the place's own coordinates, as sure as its rain is heavy, with its hour's chance of rain beside it; WeatherAPI
+   * is the same, its own "possible" and "nearby" a coin toss at most. A model's word said before the airport's report
+   * counts for less. Rain where the chance is half or more; fog, then mist, the same.
+   * Returns { rain, fog, mist, n } with mist the chance of fog or mist, n the sources heard, or null with none.
+   */
+  const ODDS = {
+    obsRain: { km: 10, min: 25 },
+    obsFog: { km: 25, min: 120 },
+    model: 0.5, // Open-Meteo's weight when fresh; WeatherAPI's 0.6
+    modelMin: 60,
+    wapi: 0.6,
+    wapiMin: 45,
+    older: 0.3, // a model's word from before the airport's report
+  };
+  const FOG_CODES = [45, 48];
+  LE.weatherOdds = function (base, w, obs, nowMs = Date.now()) {
+    const num = (v) => typeof v === 'number' && isFinite(v);
+    const src = []; // { w, rain, fog, mist }: mist is fog or mist
+    const obsOk = obs && num(obs.t) && num(obs.km) && obs.km <= 60 && nowMs - obs.t > -15 * 60e3 && nowMs - obs.t < 100 * 60e3;
+    const obsAge = obsOk ? Math.max(0, nowMs - obs.t) : 0;
+    if (obsOk) {
+      const wx = String(obs.wx || '').toUpperCase();
+      const groups = wx.split(/\s+/).filter(Boolean);
+      const fell = LE.codeFromMetar(wx);
+      const near = groups.some((g) => /^VC(SH|TS)/.test(g));
+      const rain = fell ? 0.95 : near ? 0.4 : trendFalls(obs.trend) ? 0.35 : 0.04;
+      const fogHere = groups.some((g) => /^(FZ)?FG$/.test(g.replace(/^[-+]/, '')));
+      const thinFog = groups.some((g) => /^(MI|BC|PR)FG$/.test(g));
+      const mistHere = thinFog || groups.some((g) => g.replace(/^[-+]/, '') === 'BR');
+      const fog = fogHere ? 0.95 : thinFog ? 0.15 : num(obs.vis) && obs.vis < 1000 ? 0.5 : 0.03;
+      const mist = fogHere || mistHere ? 0.95 : num(obs.vis) && obs.vis < 5000 && !groups.length ? 0.4 : 0.05;
+      const k = (s) => Math.exp(-obs.km / s.km) * Math.exp(-obsAge / (s.min * 60e3));
+      src.push({ wRain: k(ODDS.obsRain), wFog: k(ODDS.obsFog), rain, fog, mist });
+    }
+    if (base) {
+      const t = num(base.time) ? base.time : null;
+      const fresh = t === null ? 1 : Math.exp(-Math.max(0, nowMs - t) / (ODDS.modelMin * 60e3));
+      const before = obsOk && !(t !== null && t >= obs.t) ? ODDS.older : 1; // a slot of the report's own time is as new
+      const wt = ODDS.model * fresh * before * (base.source === 'forecast' ? 0.6 : 1);
+      const mm = Math.max(base.precip || 0, base.rain || 0, base.snowfall || 0);
+      const c = base.code ?? 0;
+      let rain = c >= 50 ? 0.6 + 0.35 * Math.min(1, mm) : mm >= 0.1 ? 0.45 : 0.06;
+      if (num(base.rainChance)) rain = 0.75 * rain + 0.25 * Math.min(Math.max(base.rainChance, 0), 100) / 100;
+      const vis = num(base.visibility) ? base.visibility : 20000;
+      const fog = FOG_CODES.includes(c) ? 0.6 : vis < 1000 ? 0.55 : 0.05;
+      const mist = Math.max(fog, vis < 3000 && (base.humidity ?? 0) >= 95 ? 0.5 : 0.1);
+      src.push({ wRain: wt, wFog: wt * 0.8, rain, fog, mist });
+    }
+    if (w && num(w.t) && nowMs - w.t > -15 * 60e3 && nowMs - w.t < 60 * 60e3) {
+      const before = obsOk && !(w.t >= obs.t) ? 0.5 : 1;
+      const wt = ODDS.wapi * Math.exp(-Math.max(0, nowMs - w.t) / (ODDS.wapiMin * 60e3)) * before;
+      const m = LE.WAPI_CODES[w.code];
+      const mm = num(w.precip) ? w.precip : 0;
+      let rain = typeof m === 'number' && m >= 50 && !FOG_CODES.includes(m) ? 0.85 + 0.1 * Math.min(1, mm) : m === null ? (mm >= 0.1 ? 0.5 : 0.25) : mm >= 0.1 ? 0.5 : 0.05;
+      const vis = num(w.vis) ? w.vis : 10000;
+      const fog = FOG_CODES.includes(m) ? 0.75 : vis < 1000 ? 0.6 : 0.05;
+      const mist = Math.max(fog, m === 'mist' ? 0.75 : vis < 3000 ? 0.4 : 0.1);
+      src.push({ wRain: wt, wFog: wt, rain, fog, mist });
+    }
+    if (!src.length) return null;
+    const pool = (wk, k) => {
+      let s = 0;
+      let n = 0;
+      for (const x of src) {
+        s += x[wk] * x[k];
+        n += x[wk];
+      }
+      return n > 0 ? s / n : 0;
+    };
+    const r2 = (v) => Math.round(v * 100) / 100;
+    return { rain: r2(pool('wRain', 'rain')), fog: r2(pool('wFog', 'fog')), mist: r2(pool('wFog', 'mist')), n: src.length };
+  };
+
+  /**
+   * The weather as the sources together most likely have it (LE.weatherOdds), where the airport and WeatherAPI laid
+   * over the forecast (rec) leave it otherwise: rain begins or stops, fog or mist comes or goes. As real weather does,
+   * it changes by degrees: rain begins at a 55 % chance and only ends below 45 % (was: what it was last time, so a
+   * chance near a half does not switch it on and off), falls lighter the less sure the sources are of it, and the chance
+   * itself moves minute by minute as reports age. With one source alone there is nothing to weigh, and rec stays.
+   * Always: rec.odds, for the panel. was: { rain, fog, mist } as last decided, or undefined.
+   */
+  const ODDS_ON = 0.55;
+  const ODDS_OFF = 0.45;
+  const LIGHTER = { 53: 51, 55: 53, 57: 56, 63: 61, 65: 63, 67: 66, 73: 71, 75: 73, 81: 80, 82: 81, 86: 85 };
+  LE.withOdds = function (rec, base, w, obs, nowMs = Date.now(), was) {
+    if (!rec) return rec;
+    const o = LE.weatherOdds(base, w, obs, nowMs);
+    if (!o) return rec;
+    const out = Object.assign({}, rec, { odds: { rain: o.rain, fog: o.fog, mist: o.mist } });
+    if (o.n < 2) return out;
+    const on = (p, before) => p >= (before ? ODDS_OFF : ODDS_ON);
+    const isRain = (c) => (c ?? 0) >= 50 && !FOG_CODES.includes(c);
+    const raining = isRain(out.code);
+    const rainNow = on(o.rain, was ? was.rain : raining);
+    if (rainNow && !raining) {
+      // rain the merge left out: as the most trusted source that has it says
+      const fell = obs ? LE.codeFromMetar(obs.wx) : null;
+      const wm = w ? LE.WAPI_CODES[w.code] : undefined;
+      out.code = base && isRain(base.code) ? base.code : typeof wm === 'number' && isRain(wm) ? wm : fell ? fell.code : 61;
+      const mm = Math.max((base && (base.precip || base.rain)) || 0, (w && w.precip) || 0);
+      out.precip = out.rain = mm > 0 ? mm : 0.3;
+      delete out.wapiText;
+    } else if (!rainNow && raining && out.code < 95) {
+      for (const k of ['precip', 'rain', 'snowfall']) if (out[k]) out[k] = 0;
+      out.code = codeFromCloud(out.cloud);
+      delete out.wapiText;
+    }
+    if (rainNow && isRain(out.code) && out.code < 95) {
+      // as sure as the sources are, as hard it falls: just over the line a third of it, all of it from 70 %
+      const k = Math.min(1, Math.max(0.3, (o.rain - ODDS_OFF) / 0.25));
+      if (k < 0.5 && LIGHTER[out.code]) out.code = LIGHTER[out.code];
+      for (const key of ['precip', 'rain', 'snowfall']) if (out[key] > 0) out[key] = Math.round(out[key] * k * 100) / 100;
+    }
+    const foggy = out.obscured === 'fog' || FOG_CODES.includes(out.code);
+    const fogNow = on(o.fog, was ? was.fog : foggy);
+    const mistNow = !fogNow && on(o.mist, was ? was.mist : out.obscured === 'mist');
+    if (fogNow && !foggy) {
+      out.obscured = 'fog';
+      if ((out.code ?? 0) <= 3) out.code = 45;
+      delete out.wapiText;
+    } else if (!fogNow && foggy) {
+      if (FOG_CODES.includes(out.code)) out.code = codeFromCloud(out.cloud);
+      if (mistNow) out.obscured = 'mist';
+      else delete out.obscured;
+      delete out.wapiText;
+    } else if (!foggy && mistNow && !out.obscured) {
+      out.obscured = 'mist';
+      delete out.wapiText;
+    } else if (!foggy && !mistNow && out.obscured === 'mist') {
+      delete out.obscured;
+    }
+    out.oddsWas = { rain: isRain(out.code), fog: out.obscured === 'fog' || FOG_CODES.includes(out.code), mist: out.obscured === 'mist' };
+    return out;
+  };
+
+  /** The chance shown on the panel: the rain's when it rains or might, else the fog's or mist's when they are about. */
+  LE.oddsText = function (rec) {
+    const o = rec && rec.odds;
+    if (!o) return '';
+    const pc = (v) => Math.round(v * 100) + ' %';
+    const raining = (rec.code ?? 0) >= 50 && !FOG_CODES.includes(rec.code);
+    if (raining || o.rain >= 0.2) return 'rain ' + pc(o.rain);
+    if (rec.obscured === 'fog' || FOG_CODES.includes(rec.code)) return 'fog ' + pc(o.fog);
+    if (rec.obscured === 'mist' || o.mist >= 0.2) return 'mist ' + pc(o.mist);
+    return '';
   };
 
   /** The words for the weather now: the airport's mist or haze when it saw some, and thin high cloud as such. */

@@ -599,7 +599,7 @@ class App(Gtk.Application):
     def wapi_tick(self, now):
         s = self.settings
         p = s.current
-        if s.source != 'weatherapi' or not s.weather_api_key or p is None:
+        if not s.weather_api_key or p is None:  # with a key, always: the page weighs it (LE.weatherOdds)
             self.wapi = None
             return
         where = weather.where(p.lat, p.lon)

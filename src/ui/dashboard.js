@@ -195,6 +195,8 @@
       m.icon = iconOf(misty ? 45 : rec.code, isNight);
       m.temp = tt(rec.temp);
       m.cond = LE.weatherLabel ? LE.weatherLabel(rec) : '';
+      const odds = LE.oddsText ? LE.oddsText(rec) : ''; // the sources weighed together: "rain 78 %"
+      if (odds && m.cond) m.cond += ' · ' + odds;
       if (num(rec.feelsLike) && Math.abs(rec.feelsLike - rec.temp) >= 1) m.feels = `Feels like ${tt(rec.feelsLike)}`;
       const ws = rec.windSpeed;
       m.tiles.push({

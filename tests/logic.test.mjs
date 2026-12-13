@@ -2504,7 +2504,7 @@ test('the exe hands the report to the page, and the panel says where it came fro
   assert.ok(main.includes('if (weather.setObservation(obs)) pushWeather();'));
   assert.ok(main.includes('parts.push(`airport ${ob.obs.id} '));
   const overlay = readFileSync(new URL('ui/overlay.js', SRC), 'utf8');
-  assert.ok(overlay.includes("e.cond.textContent = LE.weatherLabel(weather) + (air ? ' · ' + air : '');"));
+  assert.ok(overlay.includes("e.cond.textContent = LE.weatherLabel(weather) + (odds ? ' · ' + odds : '') + (air ? ' · ' + air : '');"));
   // the exe asks for it every 10 minutes and with every WeatherAPI fetch (it asked every 30 minutes: up to 40 late)
   const cs = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
   assert.ok(cs.includes('private const int ObserveEveryMinutes = 10, ObserveRetryMinutes = 5;'));
@@ -2756,6 +2756,136 @@ test("the weather service keeps WeatherAPI's weather from the exe and lays the a
   const main = readFileSync(new URL('main.js', SRC), 'utf8');
   assert.ok(main.includes('if (weather.setWeatherApi(w)) pushWeather();'));
   assert.ok(main.includes('if (ob && ob.wapi) parts.push(`WeatherAPI ${hm(ob.wapi.t)}`);'));
+});
+
+// ---------------------------------------------------------------- the sources weighed together (3.1.5)
+test('the chance of rain, fog and mist weighs each source by how near and how fresh it is: 2026-12-13, Uttara', () => {
+  const { LE } = airport();
+  const t1330 = Date.UTC(2026, 11, 13, 7, 30);
+  const vghs = (t, wx, over = {}) => VGHS_1118(0, { t, temp: 20, dewp: 19, vis: 800, wx, ...over });
+  const pour = { ...FORECAST_1118, time: t1330 + 15 * 60e3, code: 81, cloud: 100, precip: 1.03, rain: 1.03 };
+  // 13:54: Open-Meteo's showers for 13:45 against the 13:30 fog report with rain on the way
+  const a = LE.weatherOdds(pour, null, vghs(t1330, 'FG', { trend: 'TEMPO RA' }), t1330 + 24 * 60e3);
+  assert.ok(a.rain >= 0.6, 'rain likely: ' + a.rain);
+  assert.equal(a.n, 2);
+  // the same rain said before the report, against a fresh report that saw none: unlikely
+  const b = LE.weatherOdds({ ...pour, time: t1330 - 15 * 60e3 }, null, vghs(t1330, 'HZ', { vis: 3500 }), t1330 + 5 * 60e3);
+  assert.ok(b.rain < 0.45, 'rain unlikely: ' + b.rain);
+  // the nearer and fresher the airport, the more its word counts
+  const dryNear = LE.weatherOdds(pour, null, vghs(pour.time - 5 * 60e3, '', { vis: 9999 }), pour.time);
+  const dryFar = LE.weatherOdds(pour, null, vghs(pour.time - 5 * 60e3, '', { vis: 9999, km: 40 }), pour.time);
+  const dryOld = LE.weatherOdds(pour, null, vghs(pour.time - 80 * 60e3, '', { vis: 9999 }), pour.time);
+  assert.ok(dryNear.rain < dryFar.rain && dryNear.rain < dryOld.rain, `near ${dryNear.rain}, far ${dryFar.rain}, old ${dryOld.rain}`);
+  // the chance moves minute by minute as the report ages, never in a jump
+  let last = null;
+  for (let m = 0; m <= 90; m++) {
+    const r = LE.weatherOdds(pour, null, vghs(t1330 + 10 * 60e3, 'RA'), t1330 + (10 + m) * 60e3).rain;
+    if (last !== null) assert.ok(Math.abs(r - last) <= 0.03, `minute ${m}: ${last} to ${r}`);
+    last = r;
+  }
+  // fog: the airport's FG counts for hours and towns; WeatherAPI's fog against an airport that sees none is unlikely
+  const fog = LE.weatherOdds(FORECAST_1118, null, vghs(Date.now() - 50 * 60e3, 'FG', { vis: 300 }), Date.now());
+  assert.ok(fog.fog >= 0.55, 'fog: ' + fog.fog);
+  const wfog = LE.weatherOdds(FORECAST_1118, WAPI_1118(Date.now(), { code: 1135, vis: 400 }), vghs(Date.now() - 10 * 60e3, '', { vis: 9999 }), Date.now());
+  assert.ok(wfog.fog < 0.45, 'their fog, the airport clear: ' + wfog.fog);
+  const mist = LE.weatherOdds(FORECAST_1118, null, VGHS_1118(Date.now()), Date.now());
+  assert.ok(mist.mist >= 0.55 && mist.fog < 0.45, `mist ${mist.mist}, fog ${mist.fog}`);
+  assert.equal(LE.weatherOdds(null, null, null, Date.now()), null, 'nothing heard');
+});
+
+test('the weighed weather changes by degrees: rain that begins, eases and ends, and no flicker near a half', () => {
+  const { LE, targets } = airport();
+  const t0 = Date.UTC(2026, 11, 13, 8, 0);
+  const vghs = (t, wx, over = {}) => VGHS_1118(0, { t, temp: 19, dewp: 18, vis: 1000, wx, ...over });
+  const merge = (rec, w, obs, now, was) => LE.withOdds(LE.withObservation(LE.withWeatherApi(rec, w, now), obs, now), rec, w, obs, now, was);
+  // the airport's rain ages while Open-Meteo, newer, has it dry: the rain thins, then ends, never in one step
+  const dry = { ...FORECAST_1118, time: t0 + 15 * 60e3, code: 3, cloud: 100, precip: 0, rain: 0 };
+  let was;
+  let last = null;
+  let ended = null;
+  for (let m = 15; m <= 60; m++) {
+    const r = merge(dry, null, vghs(t0, 'RA'), t0 + m * 60e3, was);
+    was = r.oddsWas;
+    const rain = targets(r).rain;
+    if (last !== null && last > 0) assert.ok(rain <= last + 1e-9, `minute ${m}: it does not come back (${last} to ${rain})`);
+    if (rain === 0 && ended === null) ended = m;
+    last = rain;
+  }
+  assert.ok(ended !== null && ended > 15 && ended < 50, 'it ends some minutes on: ' + ended);
+  // rain the sources are unsure of falls lighter than rain they agree on
+  const pour = { ...FORECAST_1118, time: t0 + 15 * 60e3, code: 63, cloud: 100, precip: 2, rain: 2 };
+  const sure = merge(pour, null, vghs(t0 + 10 * 60e3, 'RA'), t0 + 16 * 60e3);
+  // a close airport saw none fall 12 minutes ago: about even
+  const unsure = merge(pour, null, vghs(t0 + 4 * 60e3, '', { vis: 9999 }), t0 + 16 * 60e3);
+  assert.ok(unsure.odds.rain > 0.45 && unsure.odds.rain < 0.55, 'about even: ' + unsure.odds.rain);
+  assert.ok(sure.odds.rain > unsure.odds.rain, `${sure.odds.rain} against ${unsure.odds.rain}`);
+  assert.ok(targets(unsure).rain < targets(sure).rain, `${targets(unsure).rain} against ${targets(sure).rain}`);
+  // near a half, what it was last decides: 0.5 keeps rain on, and keeps it off
+  const half = { ...FORECAST_1118, code: 61, precip: 0.5, rain: 0.5 };
+  const obs = vghs(t0, '', { vis: 9999 });
+  const fake = (p) => {
+    const orig = LE.weatherOdds;
+    LE.weatherOdds = () => ({ rain: p, fog: 0, mist: 0, n: 2 });
+    try {
+      return { on: merge(half, null, obs, t0 + 5 * 60e3, { rain: true }), off: merge(half, null, obs, t0 + 5 * 60e3, { rain: false }) };
+    } finally {
+      LE.weatherOdds = orig;
+    }
+  };
+  const p50 = fake(0.5);
+  assert.ok(p50.on.code >= 50, 'raining at 0.5 stays raining');
+  assert.ok(p50.off.code < 50, 'dry at 0.5 stays dry');
+  assert.ok(fake(0.56).off.code >= 50, 'at 0.56 it begins');
+  assert.ok(fake(0.44).on.code < 50, 'under 0.45 it ends');
+  // one source alone: nothing to weigh, only the chance for the panel
+  const alone = LE.withOdds(pour, pour, null, null, t0);
+  assert.equal(alone.code, 63);
+  assert.ok(alone.odds.rain > 0.8);
+  assert.equal(LE.oddsText(alone), 'rain ' + Math.round(alone.odds.rain * 100) + ' %');
+  assert.equal(LE.oddsText({ ...FORECAST_1118, odds: { rain: 0.05, fog: 0.7, mist: 0.9 }, obscured: 'fog' }), 'fog 70 %');
+  assert.equal(LE.oddsText({ ...FORECAST_1118, odds: { rain: 0.05, fog: 0.05, mist: 0.1 } }), '');
+});
+
+test('2026-12-13 minute by minute, as the wallpaper heard it: rain all through the downpour, drizzle when it eased', () => {
+  const { LE, targets } = airport();
+  const T = (h, m) => Date.UTC(2026, 11, 13, h - 6, m);
+  // the airport's reports as the exe had them, and Open-Meteo's 15-minute values for Uttara, as the page had them
+  const metar = [
+    [T(13, 8), { t: T(13, 0), wx: 'FG', vis: 800, sky: 'OVC004', trend: 'TEMPO RA' }],
+    [T(13, 38), { t: T(13, 30), wx: 'FG', vis: 800, sky: 'OVC004', trend: 'TEMPO RA' }],
+    [T(14, 8), { t: T(14, 0), wx: 'RA', vis: 1000, sky: 'BKN008 FEW025CB OVC080', trend: 'TEMPO TSRA' }],
+    [T(14, 38), { t: T(14, 30), wx: 'RA', vis: 2000, sky: 'BKN009 FEW025CB OVC090', trend: 'TEMPO TSRA' }],
+  ];
+  const om = [[T(13, 0), 3, 0], [T(13, 15), 81, 1.03], [T(13, 30), 81, 1.03], [T(13, 45), 81, 1.03], [T(14, 0), 81, 1.03], [T(14, 15), 53, 0.15], [T(14, 30), 53, 0.15], [T(14, 45), 53, 0.15]];
+  let was;
+  const at = {};
+  for (let now = T(13, 10); now <= T(14, 59); now += 60e3) {
+    const o = [...metar].reverse().find(([got]) => got <= now);
+    const s = [...om].reverse().find(([t]) => t + 7 * 60e3 <= now);
+    const base = { ...FORECAST_1118, time: s[0], code: s[1], precip: s[2], rain: s[2], cloud: 100, cloudLow: 100, humidity: 94, source: 'live' };
+    const obs = o ? { id: 'VGHS', km: 2.3, temp: 20, dewp: 19, ...o[1] } : null;
+    const r = LE.withOdds(LE.withObservation(base, obs, now), base, null, obs, now, was);
+    was = r.oddsWas;
+    at[(now - T(13, 0)) / 60e3] = targets(r).rain;
+  }
+  // it poured from about 13:40 to 14:20 (before 3.1.5 the scene was dry until 14:09)
+  for (let m = 40; m <= 80; m++) assert.ok(at[m] >= 0.5, `13:00 + ${m} min: rain ${at[m]}`);
+  // and drizzled after (the 14:30 report's RA aside, until Open-Meteo's next slot)
+  for (const m of [85, 95, 115]) assert.ok(at[m] > 0 && at[m] < 0.35, `13:00 + ${m} min: drizzle ${at[m]}`);
+});
+
+test('the weather service weighs the sources it has, and the panels show the chance', async () => {
+  const overlay = readFileSync(new URL('ui/overlay.js', SRC), 'utf8');
+  assert.ok(overlay.includes('LE.oddsText'));
+  const dash = readFileSync(new URL('ui/dashboard.js', SRC), 'utf8');
+  assert.ok(dash.includes('LE.oddsText'));
+  const ws = readFileSync(new URL('services/weather.js', SRC), 'utf8');
+  assert.ok(ws.includes('LE.withOdds('));
+  // WeatherAPI whenever a key is saved, on Windows and Linux
+  const cs = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  assert.ok(cs.includes('if (key.Length == 0 || queryOverride != null || !running)'));
+  assert.ok(cs.includes('if (settings.WeatherApiKey.Length > 0 && wapi != null) js.Append(", wapi: ")'));
+  assert.ok(!cs.includes('sourceBox'), 'no "weather from" choice left');
 });
 
 // ---------------------------------------------------------------- the test panel (?debug=1)
