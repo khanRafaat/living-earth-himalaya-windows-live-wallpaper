@@ -2562,6 +2562,36 @@ test("WeatherAPI's air quality lays smog in the valleys, thicker the dirtier the
   assert.equal(LE.airText({ aqi: 9 }), '');
 });
 
+test("thick fog the airport calls fog puts the viewpoint in it: grey all round, no blue sky, no sun; thinner fog sinks back into the valleys", () => {
+  // 2026-12-13 at 10:00 in Uttara: Open-Meteo's forecast, and Dhaka airport's FG at 100 m under BKN004 (the fog's top).
+  // The scene showed a fog sea below a blue sky and the sun (the user: "no sun no clear sky")
+  const FORECAST_1213 = { code: 51, cloud: 100, cloudLow: 100, cloudMid: 61, cloudHigh: 58, humidity: 87, visibility: 3700, windSpeed: 4, windDir: 320, precip: 0.1, temp: 20.5, source: 'live' };
+  const { merge, targets, LE } = airport();
+  const now = Date.now();
+  const fg = (vis, over = {}) => merge(FORECAST_1213, VGHS_1118(now, { temp: 20, dewp: 19, vis, wx: 'FG', sky: 'BKN004', ...over }), now);
+  const cam = LE.config.render.cameraAltitude;
+  const today = targets(fg(100));
+  assert.equal(fg(100).code, 45);
+  assert.ok(today.fogTop > cam + 1, `the viewpoint stands in the fog: top ${today.fogTop} km`);
+  assert.ok(today.overcast > 0.85, `the sky is grey and the sun hidden: overcast ${today.overcast}`);
+  assert.ok(today.coverage > 0.85, `no blue gaps: cover ${today.coverage}`);
+  assert.ok(today.banner < 0.01, 'no banner clouds on peaks no one can see');
+  // fog at 1 km is still the sea of fog below, as the mist of 2026-11-18 is
+  const thin = targets(fg(1000));
+  assert.ok(thin.fog >= 0.8 && thin.fogTop < cam - 0.2, `FG at 1 km: below the viewpoint, top ${thin.fogTop} km`);
+  assert.ok(thin.overcast < 0.3, `and the sky stays open: overcast ${thin.overcast}`);
+  const mist = targets(fg(150, { wx: 'BR' }));
+  assert.ok(mist.fogTop < cam - 0.2, `mist is never over the viewpoint: top ${mist.fogTop} km`);
+  // the fog climbs over the viewpoint and the sky closes as the visibility falls, with no steps
+  let last = thin;
+  for (let vis = 975; vis >= 100; vis -= 25) {
+    const w = targets(fg(vis));
+    assert.ok(w.fogTop >= last.fogTop - 1e-9 && w.fogTop - last.fogTop < 0.12, `fog top ${last.fogTop} to ${w.fogTop} at ${vis} m`);
+    assert.ok(w.overcast >= last.overcast - 1e-9 && w.overcast - last.overcast < 0.06, `overcast ${last.overcast} to ${w.overcast} at ${vis} m`);
+    last = w;
+  }
+});
+
 test('the airport report wins over WeatherAPI: its mist over their haze, and no fog where it sees none', () => {
   const { LE, merge } = airport();
   const now = Date.now();

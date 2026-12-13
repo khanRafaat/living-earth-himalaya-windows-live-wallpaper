@@ -128,14 +128,22 @@
     else if (c === 3) cover = Math.max(cover, layered ? 0.9 * smooth(0.35, 0.75, deck) : 0.9);
     if (precipI > 0) cover = Math.max(cover, 0.85 + 0.15 * precipI);
 
-    const overcast = smooth(0.72, 1.0, cover) * (c >= 3 || precipI > 0 ? 1 : 0.55);
+    // Thick fog, reported as fog with a visibility of a few hundred metres, is not a sea of fog below the viewpoint:
+    // the viewpoint stands in it. Grey-white all round, the sun at most a pale disc, the peaks gone, and no blue sky.
+    // On 2026-12-13 at 10:00 Dhaka airport gave FG, 100 m and BKN004 (the fog's own top), Google "Mostly cloudy", and
+    // the scene showed a fog sea under a blue sky and a bright sun ("no sun no clear sky"). As the visibility opens
+    // towards 1 km it sinks back into the valleys. Mist (BR) at 1 km stays the fog sea below (2026-11-18).
+    const ob = rec.obscured;
+    const realFog = isFog || ob === 'fog';
+    const dense = realFog ? smooth(900, 200, vis) : 0;
+    cover = Math.max(cover, 0.92 * dense);
+
+    const overcast = Math.max(smooth(0.72, 1.0, cover) * (c >= 3 || precipI > 0 ? 1 : 0.55), 0.92 * dense);
     const wetCloud = Math.max(rain, snow * 0.7);
 
     // Valley mist from humidity. Every target here comes from the data alone, so the weather on
     // screen changes only when the data does. An airport near by that reports mist or fog (rec.obscured, weather.js
     // LE.withObservation) fills the valleys whatever the humidity says.
-    const ob = rec.obscured;
-    const realFog = isFog || ob === 'fog';
     const byDay = realFog || rec.exactFog ? 1 : 1 - 0.75 * clamp(lift, 0, 1); // (the test panel's visibility slider: as set)
     const mist = Math.max(smooth(52, 97, hum), ob === 'mist' || ob === 'fog' ? 0.85 : 0) * byDay;
 
@@ -154,7 +162,7 @@
     const smog = rec.pm25 != null ? smooth(12, 150, rec.pm25) : 0;
 
     // sky haze (Mie density multiplier) and the denser haze that layers the valleys
-    const haze = 1.3 + 2.2 * smooth(12000, 2500, vis) * (1 - fogN) + 2.0 * wetCloud + 0.8 * smooth(70, 98, hum) + 0.6 * smog;
+    const haze = 1.3 + 2.2 * smooth(12000, 2500, vis) * (1 - fogN) + 2.0 * wetCloud + 0.8 * smooth(70, 98, hum) + 0.6 * smog + 3 * dense;
     const valleyHaze = 5 + 8 * smooth(15000, 3000, vis) * (1 - fogN) + 6 * wetCloud + 4 * smooth(65, 98, hum) + 6 * smog * (1 - fogN);
     const winds = cloudWinds(rec);
     // Banner clouds on the high peaks (volume.js): they need moist air and a steady wind up there to carry it past the
@@ -176,7 +184,7 @@
       mist,
       mistTop: 1.45 + 0.85 * mist,
       fog,
-      fogTop: 1.85 + 0.8 * fog,
+      fogTop: 1.85 + 0.8 * fog + 1.9 * dense, // over the viewpoint (cameraAltitude, 2.8 km) in thick fog
       haze,
       valleyHaze,
       smog,
