@@ -573,7 +573,7 @@ class App(Gtk.Application):
 
     def observe_tick(self, now):
         p = self.settings.current
-        if not self.settings.airport or p is None:
+        if not self.settings.airport or p is None or not self.running:  # as on Windows: not before the wallpaper runs
             self.observed = None
             return
         b = weather.box(p.lat, p.lon)
@@ -599,7 +599,7 @@ class App(Gtk.Application):
     def wapi_tick(self, now):
         s = self.settings
         p = s.current
-        if not s.weather_api_key or p is None:  # with a key, always: the page weighs it (LE.weatherOdds)
+        if not s.weather_api_key or p is None or not self.running:  # with a key, always: the page weighs it (LE.weatherOdds)
             self.wapi = None
             return
         where = weather.where(p.lat, p.lon)
@@ -615,9 +615,13 @@ class App(Gtk.Application):
             self.wapi_fetching = False
             self.wapi_for = key_for
             if err or rep is None:
-                self.log('WeatherAPI.com: %s' % (err or 'an answer it could not read'))
+                # once, not at every retry (the Windows app's wapiFailed): the last weather stays until it is an hour old
+                if not getattr(self, 'wapi_failed', False):
+                    self.log('WeatherAPI.com: %s; Open-Meteo meanwhile' % (err or 'an answer it could not read'))
+                self.wapi_failed = True
                 self.next_wapi = time.time() + WAPI_RETRY_MIN * 60
                 return
+            self.wapi_failed = False
             self.next_wapi = time.time() + WAPI_EVERY_MIN * 60
             self.wapi = rep
             self.log('WeatherAPI.com: ' + rep.line)

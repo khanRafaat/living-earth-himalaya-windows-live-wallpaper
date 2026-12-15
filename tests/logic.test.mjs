@@ -2846,6 +2846,29 @@ test('the weighed weather changes by degrees: rain that begins, eases and ends, 
   assert.equal(LE.oddsText({ ...FORECAST_1118, odds: { rain: 0.05, fog: 0.05, mist: 0.1 } }), '');
 });
 
+test('with one source alone, what was decided follows what is shown, so an old decision never sets the line later', () => {
+  const { LE } = airport();
+  const t0 = Date.UTC(2026, 11, 13, 8, 0);
+  const wet = { ...FORECAST_1118, time: t0, code: 63, cloud: 100, precip: 2, rain: 2 };
+  const dry = { ...FORECAST_1118, time: t0, code: 3, cloud: 100, precip: 0, rain: 0 };
+  // Open-Meteo alone, dry for hours: what is on screen is dry, so "was" says dry
+  const alone = LE.withOdds(dry, dry, null, null, t0, { rain: true, fog: true, mist: false });
+  assert.deepEqual({ ...alone.oddsWas }, { rain: false, fog: false, mist: false });
+  assert.deepEqual({ ...LE.withOdds(wet, wet, null, null, t0).oddsWas }, { rain: true, fog: false, mist: false });
+  // nothing to weigh at all: still the shown weather
+  assert.deepEqual({ ...LE.withOdds(dry, null, null, null, t0, { rain: true }).oddsWas }, { rain: false, fog: false, mist: false });
+  // then a second source at a chance near a half: it stays dry, as shown, instead of the rain decided hours before
+  const orig = LE.weatherOdds;
+  LE.weatherOdds = () => ({ rain: 0.5, fog: 0, mist: 0, n: 2 });
+  try {
+    const half = { ...FORECAST_1118, code: 61, precip: 0.5, rain: 0.5 };
+    const r = LE.withOdds(half, half, null, null, t0, alone.oddsWas);
+    assert.ok(r.code < 50, 'dry at 0.5 after a dry spell: ' + r.code);
+  } finally {
+    LE.weatherOdds = orig;
+  }
+});
+
 test('2026-12-13 minute by minute, as the wallpaper heard it: rain all through the downpour, drizzle when it eased', () => {
   const { LE, targets } = airport();
   const T = (h, m) => Date.UTC(2026, 11, 13, h - 6, m);
@@ -3000,6 +3023,39 @@ test('the app follows Edge by its job, because the process it starts can hand ov
   assert.ok(method('private bool EdgeFailed(').includes('MaxQuickDeaths'), 'it stops trying and says so');
   // With this switch Edge opens a console window of its own when, as here, nothing it was started from has one
   assert.ok(!method('private void StartEdge(').includes('cmd.Append(" --enable-logging'), 'no terminal window on the desktop');
+});
+
+test('the wallpaper leaves no Edge button on the taskbar', () => {
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  const method = (signature) => {
+    const at = host.indexOf(signature);
+    assert.ok(at >= 0, signature);
+    return host.slice(at, host.indexOf('\n        private ', at + signature.length));
+  };
+  // At sign-in Explorer kept the button of Edge's window after the window had become a child of the desktop
+  const attach = method('private bool TryAttach(');
+  assert.ok(attach.indexOf('DropTaskbarButton()') > attach.indexOf('SetParent('), 'removed once attached');
+  assert.ok(method('private void DropTaskbarButton(').includes('DeleteTab('), 'through the taskbar itself');
+  assert.ok(method('private void KeepEdgeRunning(').includes('DropTaskbarButton()'), 'and again while Explorer catches up');
+});
+
+test('the Linux app fetches the airport and WeatherAPI only while the wallpaper runs, and logs a failing key once', () => {
+  const app = readFileSync(new URL('../linux/livingearth/app.py', import.meta.url), 'utf8');
+  const fn = (name) => app.slice(app.indexOf(`def ${name}(`), app.indexOf('\n    def ', app.indexOf(`def ${name}(`) + 5));
+  assert.ok(fn('observe_tick').includes('not self.running'), 'airport: as Windows (ObserveTick)');
+  assert.ok(fn('wapi_tick').includes('not self.running'), 'WeatherAPI: as Windows (WeatherApiTick)');
+  assert.ok(fn('wapi_tick').includes("if not getattr(self, 'wapi_failed', False):"), 'not a line at every retry');
+});
+
+test('an error in the app goes in its log, never a crash dialog on the desktop', () => {
+  const host = readFileSync(new URL('../host/LivingEarthHost.cs', import.meta.url), 'utf8');
+  const main = host.slice(host.indexOf('private static void Main('), host.indexOf('internal static bool TakeOver('));
+  const mode = main.indexOf('SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException)');
+  assert.ok(mode >= 0 && main.includes('Application.ThreadException +='), 'a last-resort handler');
+  assert.ok(mode < main.indexOf('new Host(args)'), 'set before any window exists');
+  // Log is called from inside catch blocks: if it threw (host.log held by an antivirus), nothing would catch it
+  const log = host.slice(host.indexOf('private void Log(string message)'), host.indexOf('private static Icon DrawIcon('));
+  assert.ok(log.includes('catch (Exception)'), 'writing the log never throws');
 });
 
 // ---- the road -------------------------------------------------------------------------------------------------------

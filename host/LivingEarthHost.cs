@@ -51,8 +51,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Khan Rafaat Abtahe")]
 [assembly: AssemblyCopyright("© 2026 Khan Rafaat Abtahe. MIT licence")]
 [assembly: AssemblyDescription("Living Earth Himalaya live wallpaper. Author: Khan Rafaat Abtahe")]
-[assembly: AssemblyVersion("3.1.5.0")]
-[assembly: AssemblyFileVersion("3.1.5.0")]
+[assembly: AssemblyVersion("3.1.6.0")]
+[assembly: AssemblyFileVersion("3.1.6.0")]
 
 namespace LivingEarth
 {
@@ -113,7 +113,16 @@ namespace LivingEarth
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new Host(args));
+                // An error in any handler (a tray click, a screen or session change) goes in the log and the wallpaper
+                // carries on: without this .NET shows its crash dialog on the desktop. Set before any window exists.
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Host host = null;
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+                {
+                    if (host != null) host.Unhandled(e.Exception);
+                };
+                host = new Host(args);
+                Application.Run(host);
                 GC.KeepAlive(mutex);
             }
         }
@@ -1979,6 +1988,10 @@ namespace LivingEarth
         private DateTime startedAt, nextLaunch = DateTime.MinValue;
         private TimeSpan backoff = TimeSpan.FromSeconds(5);
         private bool attached, handedOver, locked, desktopInFront = true;
+        private DateTime attachedAt;
+        private Native.ITaskbarList taskbar;
+        private int taskbarFailures;
+        private const int TaskbarWatchMinutes = 3;
         private DateTime quietUntil = DateTime.MinValue; // no frames before this: going to sleep, or just woken
         private DateTime gentleUntil = DateTime.MinValue; // the slow pace until then: the PC has just been signed in to
         private GraphicsChip.Choice drawWith; // what draws the picture in the Edge started last (GraphicsChip.Choose)
@@ -3173,6 +3186,7 @@ namespace LivingEarth
 
             if (placeEvery > 0) placeEvery--;
             if (++placeTick % 5 == 0 || placeEvery > 0) Place(false);
+            if (placeTick % 5 == 0 && (DateTime.UtcNow - attachedAt).TotalMinutes < TaskbarWatchMinutes) DropTaskbarButton();
             if ((now - startedAt).TotalMinutes > 5) backoff = TimeSpan.FromSeconds(5);
         }
 
@@ -3690,8 +3704,36 @@ namespace LivingEarth
             Native.SetLayeredWindowAttributes(win, 0, 255, Native.LWA_ALPHA);
             Native.SetParent(win, progman);
             wallpaper = win;
+            attachedAt = DateTime.UtcNow;
+            DropTaskbarButton();
             Place(true);
             return true;
+        }
+
+        /*
+         * Edge's window shows as an ordinary window for a moment before it is attached, and the taskbar gives it a
+         * button. Explorer normally drops the button once the window is a child of the desktop, but at sign-in (seen
+         * 2026-12-15, attached while the lock screen was in front) it kept it: a "Microsoft Edge" button with nothing
+         * behind it. So remove it ourselves, at the attach and again for a few minutes after, while a busy Explorer may
+         * still be catching up.
+         */
+        private void DropTaskbarButton()
+        {
+            if (wallpaper == IntPtr.Zero) return;
+            try
+            {
+                if (taskbar == null)
+                {
+                    taskbar = (Native.ITaskbarList)new Native.TaskbarList();
+                    taskbar.HrInit();
+                }
+                taskbar.DeleteTab(wallpaper);
+            }
+            catch (Exception e)
+            {
+                taskbar = null; // Explorer restarting: try again with a new one next time
+                if (++taskbarFailures <= 3) Log("could not remove Edge's taskbar button: " + e.Message);
+            }
         }
 
         private void Place(bool force)
@@ -4224,10 +4266,21 @@ namespace LivingEarth
             ExitThread();
         }
 
+        private int unhandled;
+
+        /** An error no handler caught (Main's ThreadException): logged, the first few with where it happened. */
+        internal void Unhandled(Exception ex)
+        {
+            if (++unhandled > 20) return;
+            string at = ex.StackTrace == null ? "" : ex.StackTrace.Trim().Split('\n')[0].Trim();
+            Log("error: " + ex.GetType().Name + ": " + ex.Message + (at.Length > 0 ? " (" + at + ")" : ""));
+        }
+
         private void Log(string message)
         {
+            // never throws: it is called from the catch blocks themselves (an antivirus or a backup may hold the file)
             try { File.AppendAllText(logPath, DateTime.Now.ToString("HH:mm:ss ") + message + "\r\n"); }
-            catch (IOException) { }
+            catch (Exception) { }
         }
 
         private static Icon DrawIcon()
@@ -6057,6 +6110,20 @@ namespace LivingEarth
 
     internal static class Native
     {
+        // Only DeleteTab is used; the others hold their places in the table
+        [ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface ITaskbarList
+        {
+            void HrInit();
+            void AddTab(IntPtr hwnd);
+            void DeleteTab(IntPtr hwnd);
+            void ActivateTab(IntPtr hwnd);
+            void SetActiveAlt(IntPtr hwnd);
+        }
+
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+        public class TaskbarList { }
+
         [StructLayout(LayoutKind.Sequential)]
         public struct LASTINPUTINFO
         {

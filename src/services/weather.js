@@ -831,14 +831,21 @@
   const ODDS_ON = 0.55;
   const ODDS_OFF = 0.45;
   const LIGHTER = { 53: 51, 55: 53, 57: 56, 63: 61, 65: 63, 67: 66, 73: 71, 75: 73, 81: 80, 82: 81, 86: 85 };
+  const isRain = (c) => (c ?? 0) >= 50 && !FOG_CODES.includes(c);
+  /** What is on screen, as the next weighing starts from it. */
+  const shownWas = (r) => ({ rain: isRain(r.code), fog: r.obscured === 'fog' || FOG_CODES.includes(r.code), mist: r.obscured === 'mist' });
   LE.withOdds = function (rec, base, w, obs, nowMs = Date.now(), was) {
     if (!rec) return rec;
     const o = LE.weatherOdds(base, w, obs, nowMs);
-    if (!o) return rec;
+    // With one source or none there is nothing to weigh, and rec stays; "was" still follows it, or a decision from
+    // hours before chose the start or stop line the next time two sources were heard
+    if (!o) return Object.assign({}, rec, { oddsWas: shownWas(rec) });
     const out = Object.assign({}, rec, { odds: { rain: o.rain, fog: o.fog, mist: o.mist } });
-    if (o.n < 2) return out;
+    if (o.n < 2) {
+      out.oddsWas = shownWas(out);
+      return out;
+    }
     const on = (p, before) => p >= (before ? ODDS_OFF : ODDS_ON);
-    const isRain = (c) => (c ?? 0) >= 50 && !FOG_CODES.includes(c);
     const raining = isRain(out.code);
     const rainNow = on(o.rain, was ? was.rain : raining);
     if (rainNow && !raining) {
@@ -878,7 +885,7 @@
     } else if (!foggy && !mistNow && out.obscured === 'mist') {
       delete out.obscured;
     }
-    out.oddsWas = { rain: isRain(out.code), fog: out.obscured === 'fog' || FOG_CODES.includes(out.code), mist: out.obscured === 'mist' };
+    out.oddsWas = shownWas(out);
     return out;
   };
 
